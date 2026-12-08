@@ -4,7 +4,7 @@ import { dateSchema, documentLine, numberSchema, purchaseHeaderShape } from '../
 import type { ToolDefinition } from './define.js';
 import { createDocumentTool } from './documents.js';
 import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
-import { RECEIPT_LINE_TOOL } from './lines.js';
+import { DOCUMENT_LINE_TOOLS, RECEIPT_LINE_TOOL } from './lines.js';
 import { READ_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
 import { NotSentError } from '../rackbeat/checks.js';
 import type { UpstreamClient } from '../rackbeat/client.js';
@@ -100,6 +100,7 @@ export const PURCHASING_TOOLS: ToolDefinition[] = [
     functions: [],
   }),
   changeTool({ name: 'update_purchase_order', title: 'Update Purchase Order', description: 'Change a purchase order. Only the fields given are changed; lines, when given, replace all lines.', method: 'PUT', path: '/purchase-orders/{number}', summary: 'Updated purchase order.', segments: { number: 'Purchase order number.' }, body: partial(purchaseOrderBody), functions: [] }),
+  ...DOCUMENT_LINE_TOOLS.filter(tool => tool.name.endsWith('_purchase_order_line')),
   changeTool({ name: 'book_purchase_order', title: 'Book Purchase Order', description: 'Book a draft purchase order, so it counts as on its way.', method: 'POST', path: '/purchase-orders/{number}/book', summary: 'Booked purchase order.', segments: { number: 'Purchase order number.' }, body: { sendMail: sendMailField }, toBody: withMail, functions: [] }),
   changeTool({ name: 'send_purchase_order', title: 'Send Purchase Order', description: "E-mail the purchase order to the supplier's e-mail address.", method: 'POST', path: '/purchase-orders/{number}/send-mail', summary: 'Sent purchase order.', segments: { number: 'Purchase order number.' }, functions: [] }),
   changeTool({ name: 'approve_purchase_order', title: 'Approve Purchase Order', description: 'Approve a purchase order, where purchases are approved in Rackbeat before they are sent.', method: 'POST', path: '/purchase-orders/{number}/approve', summary: 'Approved purchase order.', segments: { number: 'Purchase order number.' }, functions: [] }),

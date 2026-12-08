@@ -4,7 +4,7 @@ import { dateSchema, documentLine, numberSchema, salesHeaderShape } from '../rac
 import type { ToolDefinition } from './define.js';
 import { createDocumentTool } from './documents.js';
 import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
-import { SHIPMENT_LINE_TOOL } from './lines.js';
+import { DOCUMENT_LINE_TOOLS, SHIPMENT_LINE_TOOL } from './lines.js';
 
 /** Every field optional, for an update. */
 function partial<T extends z.ZodRawShape>(shape: T): { [K in keyof T]: z.ZodOptional<T[K]> } {
@@ -140,6 +140,7 @@ export const SALES_TOOLS: ToolDefinition[] = [
   }),
   createDocumentTool({ name: 'create_order', title: 'Create Order', description: 'Create a sales order for a customer.', path: '/orders', draftPath: '/orders/drafts', body: orderBody, summary: 'Created order.', functions: [] }),
   changeTool({ name: 'update_order', title: 'Update Order', description: 'Change an order: dates, references, address, note. Only the fields given are changed; lines, when given, replace all lines (use add_order_line to add one).', method: 'PUT', path: '/orders/{number}', summary: 'Updated order.', segments: { number: 'Order number.' }, body: partial(orderBody), functions: [] }),
+  ...DOCUMENT_LINE_TOOLS.filter(tool => /_order_line$/.test(tool.name) && !tool.name.includes('purchase')),
   changeTool({
     name: 'add_order_line',
     title: 'Add Order Line',
@@ -235,6 +236,7 @@ export const SALES_TOOLS: ToolDefinition[] = [
     functions: ['invoice.issue', 'ledger.post'],
   }),
   changeTool({ name: 'update_customer_invoice', title: 'Update Customer Invoice', description: 'Change a draft invoice. Only the fields given are changed; lines, when given, replace all lines.', method: 'PUT', path: '/customer-invoices/{number}', summary: 'Updated customer invoice.', segments: { number: 'Invoice number.' }, body: partial(invoiceBody), functions: [] }),
+  ...DOCUMENT_LINE_TOOLS.filter(tool => tool.name.endsWith('_customer_invoice_line')),
   changeTool({
     name: 'book_customer_invoice',
     title: 'Book Customer Invoice',

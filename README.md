@@ -39,12 +39,14 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Rackbeat
 | `rackbeat_get_customer` | One customer with addresses, e-mails, terms and group. |
 | `rackbeat_list_customer_contacts` | The contact persons of one customer. |
 | `rackbeat_list_customer_prices` | Special prices and discounts one customer has on items. |
+| `rackbeat_set_customer_group_price` *(write)* | Set a customer group's special sales price on one item. |
 | `rackbeat_create_customer` *(write)* | Create a customer. |
 | `rackbeat_update_customer` *(write)* | Change a customer: address, e-mails, terms, group, barred. |
 | `rackbeat_add_customer_contact` *(write)* | Add a contact person to a customer. |
 | `rackbeat_list_suppliers` | List or search suppliers. |
 | `rackbeat_get_supplier` | One supplier with address, terms, group and expected delivery time. |
 | `rackbeat_list_supplier_products` | The products one supplier delivers, with the supplier's prices, product numbers and minimum orders. |
+| `rackbeat_set_supplier_price` *(write)* | Set a supplier's price, discount, minimum order and product number for one product. |
 | `rackbeat_get_supplier_delivery_time` | Average delivery time of one supplier, from the goods received. |
 | `rackbeat_create_supplier` *(write)* | Create a supplier. |
 | `rackbeat_update_supplier` *(write)* | Change a supplier: address, e-mail, terms, group, delivery time, barred. |
@@ -63,6 +65,8 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Rackbeat
 | `rackbeat_list_unshipped_order_lines` | Order lines not yet shipped, across all orders: what is ordered and what is shipped, line by line. |
 | `rackbeat_create_order` *(write)* | Create a sales order for a customer. |
 | `rackbeat_update_order` *(write)* | Change an order: dates, references, address, note. |
+| `rackbeat_update_order_line` *(write)* | Change one line of an order that is not shipped, invoiced or cancelled. |
+| `rackbeat_remove_order_line` *(delete/cancel)* | Remove one line from such an order. |
 | `rackbeat_add_order_line` *(write)* | Add one line to an order. |
 | `rackbeat_book_order` *(write)* | Book a draft order, so stock is reserved and it can be shipped. |
 | `rackbeat_send_order` *(write)* | E-mail the order confirmation to the customer's order e-mail address. |
@@ -82,6 +86,8 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Rackbeat
 | `rackbeat_get_customer_invoice` | One customer invoice or credit note with lines, totals and balance. |
 | `rackbeat_create_customer_invoice` *(write)* | Create a customer invoice without an order. |
 | `rackbeat_update_customer_invoice` *(write)* | Change a draft invoice. |
+| `rackbeat_update_customer_invoice_line` *(write)* | Change one line of a customer invoice that is not booked. |
+| `rackbeat_remove_customer_invoice_line` *(delete/cancel)* | Remove one line from such an invoice. |
 | `rackbeat_book_customer_invoice` *(write)* | Book a draft invoice: it gets its final number and goes on to the accounting system Rackbeat is connected to. |
 | `rackbeat_send_customer_invoice` *(write)* | E-mail a booked invoice to the customer's invoice e-mail address. |
 | `rackbeat_create_credit_note` *(write)* | Create a credit note for a booked invoice, as a draft to check and book. |
@@ -93,6 +99,8 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Rackbeat
 | `rackbeat_list_unreceived_lines` | The lines of one purchase order that have not been received yet. |
 | `rackbeat_create_purchase_order` *(write)* | Create a purchase order to a supplier. |
 | `rackbeat_update_purchase_order` *(write)* | Change a purchase order. |
+| `rackbeat_update_purchase_order_line` *(write)* | Change one line of a purchase order that is not received, invoiced or cancelled. |
+| `rackbeat_remove_purchase_order_line` *(delete/cancel)* | Remove one line from such a purchase order. |
 | `rackbeat_book_purchase_order` *(write)* | Book a draft purchase order, so it counts as on its way. |
 | `rackbeat_send_purchase_order` *(write)* | E-mail the purchase order to the supplier's e-mail address. |
 | `rackbeat_approve_purchase_order` *(write)* | Approve a purchase order, where purchases are approved in Rackbeat before they are sent. |
@@ -121,6 +129,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Rackbeat
 | `rackbeat_register_production` *(write)* | Register what has been produced on a production order: the produced items go into stock and the components are drawn. |
 | `rackbeat_reopen_production_order` *(write)* | Reopen a finished production order. |
 | `rackbeat_cancel_production_order` *(delete/cancel)* | Cancel a production order; it stays in Rackbeat as cancelled. |
+| `rackbeat_list_location_stock` | What is on one or more locations: the items and their stock. |
 | `rackbeat_list_inventory_transactions` | Every stock movement (in and out, with unit price), newest first. |
 | `rackbeat_list_stock_adjustments` | Stock adjustments (regulations) with reason, item, location and quantity. |
 | `rackbeat_create_stock_adjustments` *(write, batch)* | Adjust stock on up to 200 items in one call: add or remove a quantity (damaged, found, used), or set the stock on a location to a counted quantity. |
