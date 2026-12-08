@@ -35,6 +35,27 @@ export function todayInDenmark(now: Date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 
+/**
+ * How far back a stock change may be dated. Rackbeat takes any date, and a stock adjustment, move or count dated
+ * long ago changes stock values in periods that are usually closed in the accounts; Rackbeat's API does not say which
+ * periods are closed. A month covers a count or a correction made after the turn of the month.
+ */
+export const MAX_BACKDATE_DAYS = 31;
+
+/** The day `days` days before the date (YYYY-MM-DD). */
+function daysBefore(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  return new Date(Date.UTC(year, month - 1, day - days)).toISOString().slice(0, 10);
+}
+
+/** Why a stock change may not have this date, or undefined when it may: not in the future, not more than a month back. */
+export function stockDateProblem(date: string, now: Date = new Date()): string | undefined {
+  const today = todayInDenmark(now);
+  if (date > today) return 'the date is in the future';
+  if (date < daysBefore(today, MAX_BACKDATE_DAYS)) return `the date is more than ${MAX_BACKDATE_DAYS} days back, in a period that is usually closed`;
+  return undefined;
+}
+
 /** A date, YYYY-MM-DD. */
 export const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'a date as YYYY-MM-DD');
 
@@ -166,3 +187,25 @@ export const purchaseHeaderShape = {
   vat_zone: vatZone.optional().describe("VAT zone. Default: the supplier's."),
   delivery_address: addressSchema.optional().describe('Delivery address, when it differs from our own.'),
 };
+
+/** Bank details in Rackbeat's answers (a supplier's `bank_account`). */
+const BANK_FIELD = /^(bank_account|bank_account_number|bank_reg_no|bank_reg_number|bank_registration_number|iban|swift|bic|swift_bic)$/i;
+
+/**
+ * The answer with bank details left out: each bank field is replaced by `has_<field>`, true when one is set. No tool
+ * shows or changes a supplier's bank details; whether one is set is all the AI needs to know.
+ */
+export function hideBankDetails(value: unknown, depth = 0): unknown {
+  if (depth > 32 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(entry => hideBankDetails(entry, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (BANK_FIELD.test(key)) {
+      const set = entry !== null && entry !== undefined && entry !== '' && !(typeof entry === 'object' && Object.keys(entry).length === 0);
+      out[`has_${key}`] = set;
+    } else {
+      out[key] = hideBankDetails(entry, depth + 1);
+    }
+  }
+  return out;
+}

@@ -3,7 +3,7 @@ import { rowWrite, runBatch, type BatchOutcome } from '../batch.js';
 import { formatUnknownError, nestedFailuresAsStatus } from '../errors.js';
 import type { UpstreamClient } from './client.js';
 import { redactInScope } from './policy.js';
-import { dateSchema, defined, fillPath, numberSchema, quantitySchema, todayInDenmark } from './resources.js';
+import { dateSchema, defined, fillPath, numberSchema, quantitySchema, stockDateProblem, todayInDenmark } from './resources.js';
 
 /**
  * Changes in batch for everyday work (src/batch.ts). Rackbeat has no batch endpoint for these, so each row is its own
@@ -50,7 +50,7 @@ export const adjustmentRow = z.strictObject({
   reason: z.string().trim().min(1).max(255).describe('Why, as it will stand on the adjustment, e.g. "Damaged in the warehouse".'),
   description: z.string().trim().max(500).optional().describe('Longer description.'),
   regulation_type: numberSchema.optional().describe('Adjustment category number (list_settings kind adjustment_categories).'),
-  regulated_at: dateSchema.optional().describe('Date of the adjustment (YYYY-MM-DD), today or earlier. Default today.'),
+  regulated_at: dateSchema.optional().describe('Date of the adjustment (YYYY-MM-DD): today or up to 31 days back. Default today.'),
   batches: z
     .array(z.strictObject({ number: z.string().trim().min(1).max(25), quantity: quantitySchema }))
     .max(100)
@@ -72,7 +72,7 @@ export async function createStockAdjustments(
       if (row.mode === 'set' && first !== index) return 'sets the same item on the same location as an earlier row';
       if (row.mode === 'add' && row.quantity === 0) return 'a quantity of 0 changes nothing';
       if (row.mode === 'set' && row.quantity < 0) return 'a counted quantity cannot be negative';
-      if (row.regulated_at !== undefined && row.regulated_at > todayInDenmark()) return 'the date is in the future';
+      if (row.regulated_at !== undefined) return stockDateProblem(row.regulated_at);
       return undefined;
     },
     sendOne: row => {

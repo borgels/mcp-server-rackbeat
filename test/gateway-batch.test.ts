@@ -1,6 +1,7 @@
 // The batch tools through the gateway (src/batch.ts, src/rackbeat/batches.ts).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { rackbeatToolCatalog, MAX_BATCH_ITEMS } from '../src/gateway.js';
+import { todayInDenmark } from '../src/rackbeat/resources.js';
 import { BASE, gateway, texts } from './helpers.js';
 
 const originalEnv = { ...process.env };
@@ -100,7 +101,7 @@ describe('batch tools through the gateway', () => {
   it('turns a stock adjustment row into the body Rackbeat documents', async () => {
     const { gw, fetchImpl } = gateway({ [`POST ${BASE}/inventory-adjustments`]: { status: 201, body: {} } });
     await gw.callTool('create_stock_adjustments', {
-      items: [{ item_id: '1', quantity: 12, mode: 'set', location: 1001, reason: 'Counted', regulated_at: '2026-01-05' }],
+      items: [{ item_id: '1', quantity: 12, mode: 'set', location: 1001, reason: 'Counted', regulated_at: todayInDenmark() }],
       book: true,
     });
     expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
@@ -110,15 +111,18 @@ describe('batch tools through the gateway', () => {
       reason: 'Counted',
       adjustment_type: 'quantity',
       regulate_diff: true,
-      regulated_at: '2026-01-05',
+      regulated_at: todayInDenmark(),
       book: true,
     });
   });
 
-  it('refuses a stock adjustment dated in the future, or of 0, before anything is sent', async () => {
+  it('refuses a stock adjustment dated in the future, more than 31 days back, or of 0, before anything is sent', async () => {
     const { gw, fetchImpl } = gateway({});
     const future = await gw.callTool('create_stock_adjustments', { items: [{ ...row('A'), regulated_at: '2999-01-01' }] });
     expect(future.isError).toBe(true);
+    const old = await gw.callTool('create_stock_adjustments', { items: [{ ...row('A'), regulated_at: '2020-01-01' }] });
+    expect(old.isError).toBe(true);
+    expect(texts(old).join(' ')).toContain('more than 31 days back');
     const zero = await gw.callTool('create_stock_adjustments', { items: [{ ...row('A'), quantity: 0 }] });
     expect(zero.isError).toBe(true);
     expect(fetchImpl).not.toHaveBeenCalled();
