@@ -27,6 +27,9 @@
   refused when the document is done (shipped, received, invoiced, booked, cancelled) or Rackbeat does not say.
 - `set_supplier_price` and `set_customer_group_price`.
 - `list_location_stock`: what is on one or more locations.
+- The package is not on npm: README and server.json no longer offer `npx`; install from the tarball on the GitHub
+  release. `release.yml` attaches the tarball to a release for the tag and skips npm and the MCP Registry until the
+  repository variable `NPM_PUBLISH` is `true`.
 - Planning answers in a fixed form: `get_reorder_suggestion` (what to buy per supplier, with quantities and lines for
   `create_purchase_order`), `get_incoming_goods` (what is on its way, across purchase orders) and
   `get_delivery_status` (which orders can be shipped from stock or goods on their way).
