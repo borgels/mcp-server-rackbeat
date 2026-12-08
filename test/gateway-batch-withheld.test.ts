@@ -19,7 +19,7 @@ const { BASE, gateway, texts } = await import('./helpers.js');
 
 const originalEnv = { ...process.env };
 beforeEach(() => {
-  process.env.EXAMPLE_ENABLE_WRITES = 'true';
+  process.env.RACKBEAT_ENABLE_WRITES = 'true';
 });
 afterEach(() => {
   process.env = { ...originalEnv };
@@ -27,8 +27,8 @@ afterEach(() => {
 
 describe('a withheld batch', () => {
   it('says that its rows may have been carried out', async () => {
-    const { gw } = gateway({ [`POST ${BASE}/items`]: { status: 201, body: { id: 'n1' } } });
-    const result = await gw.callTool('create_items', { items: [{ name: 'A' }] });
+    const { gw } = gateway({ [`POST ${BASE}/inventory-adjustments`]: { status: 201, body: { id: 1 } } });
+    const result = await gw.callTool('create_stock_adjustments', { items: [{ item_id: 'A', quantity: 1, location: '1', reason: 'Found' }] });
     expect(result.isError).toBe(true);
     expect(texts(result)[0]).toContain('rows may have been carried out');
     expect(texts(result)[0]).not.toContain('changed nothing');
@@ -36,8 +36,8 @@ describe('a withheld batch', () => {
   });
 
   it('keeps the plain text for any other tool', async () => {
-    const { gw } = gateway({ [`GET ${BASE}/items/i1`]: { body: { id: 'i1', total: 1 } } });
-    const result = await gw.callTool('get_item', { itemId: 'i1' });
+    const { gw } = gateway({ [`GET ${BASE}/products/i1`]: { body: { id: 'i1', total: 1 } } });
+    const result = await gw.callTool('get_product', { number: 'i1' });
     expect(texts(result)[0]).toContain('Withheld');
     expect(texts(result)[0]).not.toContain('batch');
   });

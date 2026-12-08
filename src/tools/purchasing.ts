@@ -1,0 +1,171 @@
+import { z } from 'zod/v4';
+import { draftRead, requireDraft, type DraftCheck } from '../rackbeat/checks.js';
+import { dateSchema, documentLine, numberSchema, purchaseHeaderShape } from '../rackbeat/resources.js';
+import type { ToolDefinition } from './define.js';
+import { createDocumentTool } from './documents.js';
+import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
+
+function partial<T extends z.ZodRawShape>(shape: T): { [K in keyof T]: z.ZodOptional<T[K]> } {
+  return Object.fromEntries(Object.entries(shape).map(([key, schema]) => [key, (schema as z.ZodType).optional()])) as never;
+}
+
+const lines = z.array(documentLine).min(1).max(500).describe('The lines.');
+
+const purchaseOrderBody = {
+  supplier_id: numberSchema.describe('Supplier number.'),
+  purchase_date: dateSchema.optional().describe('Purchase date. Default today.'),
+  preferred_delivery_date: dateSchema.optional().describe('Wanted delivery date.'),
+  order_id: numberSchema.optional().describe('Sales order number the purchase is for, when it is bought for one order.'),
+  ...purchaseHeaderShape,
+  lines,
+};
+
+const supplierInvoiceBody = {
+  supplier_id: numberSchema.describe('Supplier number.'),
+  invoice_number: z.string().trim().min(1).max(100).optional().describe("The supplier's invoice number."),
+  invoice_date: dateSchema.optional().describe('Invoice date.'),
+  ...purchaseHeaderShape,
+  lines,
+};
+
+const PURCHASE_DRAFT: DraftCheck = {
+  path: '/purchase-orders/{number}',
+  key: 'purchase_order',
+  what: 'purchase order',
+  instead: 'Cancel it with cancel_purchase_order instead.',
+};
+
+// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
+// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
+// create a supplier name theirs.
+export const PURCHASING_TOOLS: ToolDefinition[] = [
+  listTool({
+    name: 'list_purchase_orders',
+    title: 'List Purchase Orders',
+    description: 'List or search purchase orders. isReadyForReceiving gives what is on its way; isReceived false what has not fully arrived.',
+    path: '/purchase-orders',
+    summary: 'Listed purchase orders.',
+    filters: {
+      search: filters.search,
+      supplierNumber: filters.number('supplier_number', 'Supplier number.'),
+      hasItem: filters.number('has_item', 'Only purchase orders with this item number on a line.'),
+      isBooked: filters.bool('is_booked', 'Booked (true) or drafts (false).'),
+      isApproved: filters.bool('is_approved', 'Approved.'),
+      isReceived: filters.bool('is_received', 'Fully received.'),
+      isReadyForReceiving: filters.bool('is_ready_for_receiving', 'Ready to be received.'),
+      purchaseDateFrom: filters.date('purchase_date_from', 'Purchase date from'),
+      purchaseDateTo: filters.date('purchase_date_to', 'Purchase date to', true),
+      deliveryDateFrom: filters.date('purchase_delivery_date_from', 'Delivery date from'),
+      deliveryDateTo: filters.date('purchase_delivery_date_to', 'Delivery date to', true),
+      updatedFrom: filters.updatedFrom,
+    },
+  }),
+  getTool({ name: 'get_purchase_order', title: 'Get Purchase Order', description: 'One purchase order with lines, quantities received and totals.', path: '/purchase-orders/{number}', summary: 'Fetched purchase order.', segments: { number: 'Purchase order number.' } }),
+  listTool({ name: 'list_unreceived_lines', title: 'List Unreceived Lines', description: 'The lines of one purchase order that have not been received yet.', path: '/purchase-orders/{number}/not-received', summary: 'Listed unreceived lines.', segments: { number: 'Purchase order number.' } }),
+  createDocumentTool({
+    name: 'create_purchase_order',
+    title: 'Create Purchase Order',
+    description: 'Create a purchase order to a supplier.',
+    path: '/purchase-orders',
+    draftPath: '/purchase-orders/drafts',
+    body: purchaseOrderBody,
+    summary: 'Created purchase order.',
+    functions: [],
+  }),
+  changeTool({ name: 'update_purchase_order', title: 'Update Purchase Order', description: 'Change a purchase order. Only the fields given are changed; lines, when given, replace all lines.', method: 'PUT', path: '/purchase-orders/{number}', summary: 'Updated purchase order.', segments: { number: 'Purchase order number.' }, body: partial(purchaseOrderBody), functions: [] }),
+  changeTool({ name: 'book_purchase_order', title: 'Book Purchase Order', description: 'Book a draft purchase order, so it counts as on its way.', method: 'POST', path: '/purchase-orders/{number}/book', summary: 'Booked purchase order.', segments: { number: 'Purchase order number.' }, body: { sendMail: sendMailField }, toBody: withMail, functions: [] }),
+  changeTool({ name: 'send_purchase_order', title: 'Send Purchase Order', description: "E-mail the purchase order to the supplier's e-mail address.", method: 'POST', path: '/purchase-orders/{number}/send-mail', summary: 'Sent purchase order.', segments: { number: 'Purchase order number.' }, functions: [] }),
+  changeTool({ name: 'approve_purchase_order', title: 'Approve Purchase Order', description: 'Approve a purchase order, where purchases are approved in Rackbeat before they are sent.', method: 'POST', path: '/purchase-orders/{number}/approve', summary: 'Approved purchase order.', segments: { number: 'Purchase order number.' }, functions: [] }),
+  changeTool({ name: 'reopen_purchase_order', title: 'Reopen Purchase Order', description: 'Reopen a booked purchase order so it can be changed.', method: 'POST', path: '/purchase-orders/{number}/reopen', summary: 'Reopened purchase order.', segments: { number: 'Purchase order number.' }, functions: [] }),
+  changeTool({ name: 'cancel_purchase_order', title: 'Cancel Purchase Order', description: 'Cancel a purchase order; it stays in Rackbeat as cancelled.', method: 'POST', path: '/purchase-orders/{number}/cancel', summary: 'Cancelled purchase order.', segments: { number: 'Purchase order number.' }, destructive: true, functions: [] }),
+  changeTool({
+    name: 'receive_purchase_order',
+    title: 'Receive Purchase Order',
+    description: 'Create a goods receipt for what has not been received on a purchase order. Check and adjust it in Rackbeat, then mark it received with mark_receipt_received, which puts the goods in stock.',
+    method: 'POST',
+    path: '/purchase-orders/{number}/create-receipt',
+    summary: 'Created goods receipt.',
+    segments: { number: 'Purchase order number.' },
+    functions: [],
+  }),
+  listTool({
+    name: 'list_purchase_receipts',
+    title: 'List Goods Receipts',
+    description: 'List goods receipts: what has arrived and what is waiting to be received.',
+    path: '/purchase-order-receipts',
+    summary: 'Listed goods receipts.',
+    filters: {
+      search: filters.search,
+      isReceived: filters.bool('is_received', 'Received.'),
+      supplierNumber: filters.number('supplier_number', 'Supplier number.'),
+      purchaseOrderNumber: filters.number('purchase_order_number', 'Purchase order number.'),
+      hasItem: filters.number('has_item', 'Item number.'),
+      location: filters.number('location', 'Location number.'),
+    },
+  }),
+  getTool({ name: 'get_purchase_receipt', title: 'Get Goods Receipt', description: 'One goods receipt with its lines.', path: '/purchase-orders/receipts/{number}', summary: 'Fetched goods receipt.', segments: { number: 'Receipt number.' } }),
+  changeTool({ name: 'mark_receipt_received', title: 'Mark Goods Receipt Received', description: 'Mark a goods receipt as received, so the goods go into stock.', method: 'POST', path: '/purchase-orders/receipts/{number}/mark-received', summary: 'Marked received.', segments: { number: 'Receipt number.' }, functions: [] }),
+  changeTool({
+    name: 'delete_purchase_order',
+    title: 'Delete Purchase Order',
+    description: 'Delete a purchase order that is still a draft. A booked purchase order is not deleted: cancel it instead.',
+    method: 'DELETE',
+    path: '/purchase-orders/{number}',
+    summary: 'Deleted purchase order.',
+    segments: { number: 'Purchase order number.' },
+    destructive: true,
+    extraUpstream: [draftRead(PURCHASE_DRAFT)],
+    before: requireDraft(PURCHASE_DRAFT),
+    functions: [],
+  }),
+
+  // Supplier invoices
+  listTool({
+    name: 'list_supplier_invoices',
+    title: 'List Supplier Invoices',
+    description: 'List or search supplier invoices. Drafts have isBooked false.',
+    path: '/supplier-invoices',
+    summary: 'Listed supplier invoices.',
+    filters: {
+      search: filters.search,
+      supplierNumber: filters.number('supplier_number', 'Supplier number.'),
+      purchaseOrderNumber: filters.number('purchase_order_number', 'Purchase order number.'),
+      isBooked: filters.bool('is_booked', 'Booked (true) or drafts (false).'),
+      isCreditNote: filters.bool('is_creditnote', 'Credit notes.'),
+      invoiceDateFrom: filters.date('invoice_date_from', 'Invoice date from'),
+      invoiceDateTo: filters.date('invoice_date_to', 'Invoice date to', true),
+      updatedFrom: filters.updatedFrom,
+    },
+  }),
+  getTool({ name: 'get_supplier_invoice', title: 'Get Supplier Invoice', description: 'One supplier invoice with lines and totals.', path: '/supplier-invoices/{number}', summary: 'Fetched supplier invoice.', segments: { number: 'Supplier invoice number.' } }),
+  createDocumentTool({
+    name: 'create_supplier_invoice',
+    title: 'Create Supplier Invoice',
+    description: 'Register a supplier invoice in Rackbeat (cost prices of the goods).',
+    path: '/supplier-invoices',
+    draftPath: '/supplier-invoices/drafts',
+    body: supplierInvoiceBody,
+    summary: 'Created supplier invoice.',
+    functions: ['ledger.post'],
+  }),
+  changeTool({
+    name: 'create_supplier_invoice_from_purchase_order',
+    title: 'Create Supplier Invoice from Purchase Order',
+    description: 'Turn a purchase order into a draft supplier invoice, with its lines and prices.',
+    method: 'POST',
+    path: '/purchase-orders/{number}/convert-to-invoice',
+    summary: 'Created supplier invoice.',
+    segments: { number: 'Purchase order number.' },
+    functions: [],
+  }),
+  changeTool({
+    name: 'book_supplier_invoice',
+    title: 'Book Supplier Invoice',
+    description: 'Book a draft supplier invoice: it updates cost prices and goes on to the accounting system Rackbeat is connected to. It does not pay it.',
+    method: 'POST',
+    path: '/supplier-invoices/{number}/book',
+    summary: 'Booked supplier invoice.',
+    segments: { number: 'Supplier invoice number.' },
+    functions: ['ledger.post'],
+  }),
+];

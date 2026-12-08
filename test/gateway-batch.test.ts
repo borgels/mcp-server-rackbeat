@@ -1,11 +1,11 @@
-// The example's batch tools through the gateway (src/batch.ts, src/example/items.ts).
+// The batch tools through the gateway (src/batch.ts, src/rackbeat/batches.ts).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { exampleToolCatalog, MAX_BATCH_ITEMS } from '../src/gateway.js';
+import { rackbeatToolCatalog, MAX_BATCH_ITEMS } from '../src/gateway.js';
 import { BASE, gateway, texts } from './helpers.js';
 
 const originalEnv = { ...process.env };
 beforeEach(() => {
-  process.env.EXAMPLE_ENABLE_WRITES = 'true';
+  process.env.RACKBEAT_ENABLE_WRITES = 'true';
 });
 afterEach(() => {
   process.env = { ...originalEnv };
@@ -17,10 +17,14 @@ describe('batch tools through the gateway', () => {
   });
 
   it('publishes the batch in the catalog, with the fields a host may log per row', () => {
-    const prices = exampleToolCatalog.find(entry => entry.name === 'set_item_prices');
-    expect(prices?.batch).toEqual({ itemsField: 'items', maxItems: 200, itemLogFields: ['itemId', 'price'] });
-    expect(exampleToolCatalog.find(entry => entry.name === 'create_item')?.batch).toBeUndefined();
-    for (const entry of exampleToolCatalog.filter(e => e.batch)) {
+    const prices = rackbeatToolCatalog.find(entry => entry.name === 'set_product_prices');
+    expect(prices?.batch).toEqual({
+      itemsField: 'items',
+      maxItems: 200,
+      itemLogFields: ['number', 'sales_price', 'recommended_cost_price', 'min_stock', 'min_order'],
+    });
+    expect(rackbeatToolCatalog.find(entry => entry.name === 'create_product')?.batch).toBeUndefined();
+    for (const entry of rackbeatToolCatalog.filter(e => e.batch)) {
       for (const field of entry.batch!.itemLogFields) {
         const items = (entry.inputSchema.properties as Record<string, { items: { properties: Record<string, unknown> } }>).items;
         expect(items?.items.properties, `${entry.name}.${field}`).toHaveProperty(field);
@@ -30,41 +34,44 @@ describe('batch tools through the gateway', () => {
 
   it('refuses a bad row before anything is sent', async () => {
     const { gw, fetchImpl } = gateway({});
-    const result = await gw.callTool('set_item_prices', { items: [{ itemId: 'i1', price: '1.00' }, { itemId: 'i2', price: '1,5' }] });
+    const result = await gw.callTool('set_product_prices', { items: [{ number: '1', sales_price: 1 }, { number: '2', sales_price: '1,5' }] });
     expect(result.isError).toBe(true);
-    expect(texts(result).join(' ')).toContain('items[1].price');
+    expect(texts(result).join(' ')).toContain('items[1].sales_price');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('refuses duplicate rows before anything is sent', async () => {
     const { gw, fetchImpl } = gateway({});
-    const result = await gw.callTool('create_items', { items: [{ name: 'A' }, { name: 'A' }] });
+    const result = await gw.callTool('set_product_prices', { items: [{ number: '1', sales_price: 1 }, { number: '1', sales_price: 2 }] });
     expect(result.isError).toBe(true);
     expect(texts(result)[0]).toContain('Nothing was sent');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('creates each row on its own and answers per row', async () => {
-    const { gw, fetchImpl } = gateway({ [`POST ${BASE}/items`]: { status: 201, body: { id: 'n1' } } });
-    const result = await gw.callTool('create_items', { items: [{ name: 'A' }, { name: 'B' }, { name: 'C' }] });
+    const { gw, fetchImpl } = gateway({ [`POST ${BASE}/inventory-adjustments`]: { status: 201, body: { inventory_adjustment: { id: 1 } } } });
+    const result = await gw.callTool('create_stock_adjustments', { items: [row('A'), row('B'), row('C')] });
     expect(result.isError).toBeUndefined();
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(result.structuredContent).toMatchObject({ total: 3, ok: 3, failed: 0, unknown: 0 });
     expect(texts(result)[0]).toContain('All 3 rows were carried out.');
   });
 
-  it('uses the batch endpoint, and a partly refused batch is not an error and says what happened', async () => {
+  it('sends one request per row, and a partly refused batch is not an error and says what happened', async () => {
     const { gw, fetchImpl } = gateway({
-      [`POST ${BASE}/items/batch`]: { body: { results: [{ status: 200, item: { id: 'i1' } }, { status: 404 }, { status: 500 }] } },
+      [`PUT ${BASE}/products/1`]: { body: { product: { number: '1' } } },
+      [`PUT ${BASE}/products/2`]: { status: 404, body: {} },
+      [`PUT ${BASE}/products/3`]: { status: 500, body: {} },
     });
-    const result = await gw.callTool('set_item_prices', {
+    const result = await gw.callTool('set_product_prices', {
       items: [
-        { itemId: 'i1', price: '10.00' },
-        { itemId: 'i2', price: '20.00' },
-        { itemId: 'i3', price: '30.00' },
+        { number: '1', sales_price: 10 },
+        { number: '2', sales_price: 20 },
+        { number: '3', sales_price: 30 },
       ],
     });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({ sales_price: 10 });
     expect(result.isError).toBeUndefined();
     const data = result.structuredContent as { items: Array<{ status: string }> };
     expect(data.items.map(i => i.status)).toEqual(['ok', 'failed', 'unknown']);
@@ -75,19 +82,49 @@ describe('batch tools through the gateway', () => {
   });
 
   it('is an error, with the outcome per row, only when every row failed', async () => {
-    const { gw } = gateway({ [`POST ${BASE}/items`]: { status: 422, body: { message: 'bad' } } });
-    const result = await gw.callTool('create_items', { items: [{ name: 'A' }, { name: 'B' }] });
+    const { gw } = gateway({ [`POST ${BASE}/inventory-adjustments`]: { status: 422, body: { errors: { location: ['bad'] } } } });
+    const result = await gw.callTool('create_stock_adjustments', { items: [row('A'), row('B')] });
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({ ok: 0, failed: 2, unknown: 0 });
     expect(texts(result)[0]).toContain('changed nothing');
   });
 
   it('is not an error when the system answered with a 5xx: the rows may have been carried out', async () => {
-    const { gw } = gateway({ [`POST ${BASE}/items`]: { status: 500, body: {} } });
-    const result = await gw.callTool('create_items', { items: [{ name: 'A' }] });
+    const { gw } = gateway({ [`POST ${BASE}/inventory-adjustments`]: { status: 500, body: {} } });
+    const result = await gw.callTool('create_stock_adjustments', { items: [row('A')] });
     expect(result.isError).toBeUndefined();
     expect(result.structuredContent).toMatchObject({ ok: 0, failed: 0, unknown: 1 });
     expect(texts(result)[0]).not.toContain('changed nothing');
   });
 
+  it('turns a stock adjustment row into the body Rackbeat documents', async () => {
+    const { gw, fetchImpl } = gateway({ [`POST ${BASE}/inventory-adjustments`]: { status: 201, body: {} } });
+    await gw.callTool('create_stock_adjustments', {
+      items: [{ item_id: '1', quantity: 12, mode: 'set', location: 1001, reason: 'Counted', regulated_at: '2026-01-05' }],
+      book: true,
+    });
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+      item_id: '1',
+      quantity: 12,
+      location: '1001',
+      reason: 'Counted',
+      adjustment_type: 'quantity',
+      regulate_diff: true,
+      regulated_at: '2026-01-05',
+      book: true,
+    });
+  });
+
+  it('refuses a stock adjustment dated in the future, or of 0, before anything is sent', async () => {
+    const { gw, fetchImpl } = gateway({});
+    const future = await gw.callTool('create_stock_adjustments', { items: [{ ...row('A'), regulated_at: '2999-01-01' }] });
+    expect(future.isError).toBe(true);
+    const zero = await gw.callTool('create_stock_adjustments', { items: [{ ...row('A'), quantity: 0 }] });
+    expect(zero.isError).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
+
+function row(item: string) {
+  return { item_id: item, quantity: -2, location: '1001', reason: 'Damaged' };
+}
