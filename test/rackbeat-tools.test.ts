@@ -5,6 +5,7 @@ import { historyOf } from '../src/rackbeat/checks.js';
 import { stockDateProblem, todayInDenmark } from '../src/rackbeat/resources.js';
 import { auditTarget } from '../src/rackbeat/audit.js';
 import { BASE, gateway, texts } from './helpers.js';
+import type { Stub } from './helpers.js';
 
 const originalEnv = { ...process.env };
 beforeEach(() => {
@@ -341,6 +342,90 @@ describe('document lines, prices and locations', () => {
     const { gw, fetchImpl } = gateway({ [`GET ${BASE}/locations/get-stock-for-many`]: { body: { locations: [] } } });
     expect((await gw.callTool('list_location_stock', { locations: [1001, 1002] })).isError).toBeUndefined();
     expect(calls(fetchImpl)[0]?.url.searchParams.get('locations')).toBe('1001,1002');
+  });
+});
+
+describe('planning', () => {
+  const page = (key: string, rows: unknown[], pageNo = 1, pages = 1) => ({ status: 206, body: { [key]: rows, total: rows.length, pages, page: pageNo, limit: 250 } });
+
+  it('suggests what to buy per supplier from the whole reordering report', async () => {
+    const supplierA = { number: 1001, name: 'Leverandør A' };
+    const routes: Record<string, Stub> = {
+      [`GET ${BASE}/reports/reordering`]: (url: URL) =>
+        url.searchParams.get('page') === '2'
+          ? page('items', [{ number: 'B', expected_stock: 2, min_stock: 10, min_order: 12, reorder_soon: true, should_reorder: false, default_supplier: supplierA }], 2, 2)
+          : page('items', [
+              { number: 'A', expected_stock: 3, min_stock: 10, min_order: 0, should_reorder: true, default_supplier: supplierA },
+              { number: 'C', expected_stock: 50, min_stock: 10, should_reorder: false, reorder_soon: false, default_supplier: supplierA },
+              { number: 'D', expected_stock: -1, min_stock: 4, should_reorder: true, default_supplier: null },
+            ], 1, 2),
+    };
+    const { gw } = gateway(routes);
+    const result = await gw.callTool('get_reorder_suggestion', {});
+    const suggestion = result.structuredContent as { suppliers: Array<{ supplier: { number: string } | null; purchaseOrderLines: unknown[] }>; complete: boolean };
+    expect(suggestion.complete).toBe(true);
+    const a = suggestion.suppliers.find(group => group.supplier?.number === '1001');
+    expect(a?.purchaseOrderLines).toEqual([{ item_id: 'A', quantity: 7 }, { item_id: 'B', quantity: 12 }]);
+    expect(suggestion.suppliers.find(group => group.supplier === null)?.purchaseOrderLines).toEqual([{ item_id: 'D', quantity: 5 }]);
+    const onlyNow = await gw.callTool('get_reorder_suggestion', { supplierNumber: 1001, includeSoon: false });
+    expect((onlyNow.structuredContent as typeof suggestion).suppliers).toMatchObject([{ purchaseOrderLines: [{ item_id: 'A', quantity: 7 }] }]);
+  });
+
+  it('finds an item to reorder that is on a later page of the report', async () => {
+    const routes: Record<string, Stub> = {
+      [`GET ${BASE}/reports/reordering`]: (url: URL) =>
+        url.searchParams.get('page') === '2'
+          ? page('items', [{ number: 'Z', should_reorder: true }], 2, 2)
+          : page('items', [{ number: 'Y', should_reorder: false, reorder_soon: false }], 1, 2),
+    };
+    const { gw } = gateway(routes);
+    const result = await gw.callTool('get_reorder_list', {});
+    expect(result.structuredContent).toMatchObject({ items: [{ number: 'Z' }], total: 1, page: 1, pages: 1 });
+  });
+
+  it('lists what is on its way across purchase orders, earliest first, with what is late', async () => {
+    const { gw } = gateway({
+      [`GET ${BASE}/purchase-orders`]: page('purchase_orders', [
+        { number: 9001, supplier: { number: 1001, name: 'Leverandør A' }, preferred_delivery_date: '2000-01-10', is_received: false },
+        { number: 9002, supplier: { number: 1002, name: 'Leverandør B' }, preferred_delivery_date: '2999-01-10', is_received: false },
+      ]),
+      [`GET ${BASE}/purchase-orders/9001/lines`]: page('purchase_order_lines', [
+        { item: { number: 'A' }, name: 'Vare A', quantity: 10, quantity_received: 4 },
+        { item: { number: 'B' }, name: 'Vare B', quantity: 5, quantity_received: 5 },
+      ]),
+      [`GET ${BASE}/purchase-orders/9002/lines`]: page('purchase_order_lines', [{ item: { number: 'C' }, quantity: 2, quantity_received: 0, delivery_date: '2999-02-01 00:00:00' }]),
+    });
+    const result = await gw.callTool('get_incoming_goods', {});
+    expect(result.structuredContent).toMatchObject({
+      complete: true,
+      lines: [
+        { purchaseOrder: '9001', item: 'A', outstanding: 6, expected: '2000-01-10', late: true },
+        { purchaseOrder: '9002', item: 'C', outstanding: 2, expected: '2999-02-01', late: false },
+      ],
+    });
+  });
+
+  it('says which orders can be shipped, giving stock to the earliest first', async () => {
+    const item = { number: 'A', name: 'Vare A', stock_quantity: 5, purchased_quantity: 4 };
+    const line = (order: number, customer: number, ordered: number, date: string) => ({
+      quantities: { ordered, shipped: 0 },
+      item,
+      order: { number: order, customer: { number: customer, name: `Kunde ${customer}` }, deliver_at: `${date}T00:00:00+00:00`, status: { is_cancelled: false } },
+    });
+    const { gw } = gateway({
+      [`GET ${BASE}/orders/unshipped-lines`]: page('order_lines', [line(3, 30, 6, '2026-12-20'), line(1, 10, 3, '2026-12-10'), line(2, 20, 3, '2026-12-15')]),
+    });
+    const result = await gw.callTool('get_delivery_status', {});
+    expect(result.structuredContent).toMatchObject({
+      lines: [
+        { order: '1', fromStock: 3, status: 'in_stock' },
+        { order: '2', fromStock: 2, fromIncoming: 1, status: 'partly_in_stock' },
+        { order: '3', fromStock: 0, fromIncoming: 3, status: 'short' },
+      ],
+      orders: [{ order: '1', canShipInFull: true }, { order: '2', canShipInFull: false }, { order: '3', canShipInFull: false }],
+    });
+    const forCustomer = await gw.callTool('get_delivery_status', { customerNumber: 20 });
+    expect(forCustomer.structuredContent).toMatchObject({ lines: [{ order: '2', fromStock: 2 }] });
   });
 });
 

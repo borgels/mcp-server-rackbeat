@@ -27,6 +27,11 @@
   refused when the document is done (shipped, received, invoiced, booked, cancelled) or Rackbeat does not say.
 - `set_supplier_price` and `set_customer_group_price`.
 - `list_location_stock`: what is on one or more locations.
+- Planning answers in a fixed form: `get_reorder_suggestion` (what to buy per supplier, with quantities and lines for
+  `create_purchase_order`), `get_incoming_goods` (what is on its way, across purchase orders) and
+  `get_delivery_status` (which orders can be shipped from stock or goods on their way).
+- `get_reorder_list` reads the whole reordering report before it filters, so an item to reorder on a later page of
+  the report is no longer missed; page and limit now page the filtered items.
 
 ## 0.1.0
 
