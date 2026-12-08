@@ -63,6 +63,22 @@ describe('reading', () => {
     });
   });
 
+  it('sends item numbers with / + and spaces encoded twice, as Rackbeat asks', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/products/ABC%252F123%252BDEF`]: { body: { product: { number: 'ABC/123+DEF' } } },
+      [`GET ${BASE}/items/Bolt%252010%2520mm`]: { body: { item: { number: 'Bolt 10 mm', stock_quantity: 4 } } },
+      [`POST ${BASE}/orders/drafts`]: { status: 201, body: { order: { number: 5001 } } },
+    });
+    expect((await gw.callTool('get_product', { number: 'ABC/123+DEF' })).isError).toBeUndefined();
+    const status = await gw.callTool('get_stock_status', { number: 'Bolt 10 mm' });
+    expect(status.structuredContent).toMatchObject({ number: 'Bolt 10 mm', inStock: 4 });
+    // In a body the number is sent as it is.
+    await gw.callTool('create_order', { customer_id: 1, lines: [{ item_id: 'ABC/123+DEF', quantity: 1 }] });
+    expect(calls(fetchImpl)[2]?.body).toMatchObject({ lines: [{ item_id: 'ABC/123+DEF' }] });
+    const raw = (fetchImpl.mock.calls as unknown as Array<[string]>).map(([url]) => url);
+    expect(raw[0]).toBe(`${BASE}/products/ABC%252F123%252BDEF`);
+  });
+
   it('reads the open documents of an item by kind', async () => {
     const { gw, fetchImpl } = gateway({ [`GET ${BASE}/items/1/purchases`]: { status: 206, body: { purchase_orders: [] } } });
     await gw.callTool('list_item_activity', { number: '1', kind: 'purchases' });

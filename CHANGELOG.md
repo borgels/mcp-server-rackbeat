@@ -9,6 +9,8 @@
 - When Rackbeat refuses input (HTTP 422), the error names the refused fields (`customer_id`, `lines.0.item_id`),
   each with a short reason of our own ("is required", "names a record that does not exist"), so the AI can correct
   the input. Rackbeat's own message is never shown.
+- Item numbers with `/`, `+`, `?` or spaces work: numbers go into the address encoded twice, as Rackbeat asks
+  (`ABC/123+DEF` is sent as `ABC%252F123%252BDEF`), and are no longer refused.
 
 ## 0.1.0
 

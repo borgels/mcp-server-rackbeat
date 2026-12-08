@@ -557,7 +557,7 @@ export const FIXED_CORPUS: readonly string[] = [
   "Internal server error",
   "Invalid ",
   "Invalid input for ",
-  "Invalid number: no / \\ ? # % or control characters",
+  "Invalid number: no control characters, and not . or .. alone",
   "InvalidPathParamError",
   "Inventory overview of one item (product or bill of materials): stock and expected stock over time.",
   "Invoice date from",
