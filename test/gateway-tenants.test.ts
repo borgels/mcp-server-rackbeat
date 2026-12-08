@@ -116,6 +116,8 @@ describe('per-instance redaction', () => {
   });
 
   it('does not accumulate keys of earlier instances', () => {
+    // 50 instances (not more): each runs the key check against our own texts, and 50 show the point in a fraction
+    // of the time.
     for (let index = 0; index < 50; index += 1) {
       createRackbeatGateway({ apiKey: `short-lived-key-${index}`, baseUrl: BASE });
     }
@@ -260,11 +262,14 @@ describe('tool catalog', () => {
 
   it('declares exactly the upstream requests each tool makes', async () => {
     process.env.RACKBEAT_ENABLE_WRITES = 'true';
+    // One gateway for all tools (making one per tool, with its key check, took most of the time); the calls are
+    // cleared between tools.
+    // A record that is still a draft, for the tools that check that before they delete.
+    const fetchImpl = vi.fn(async () => Response.json({ ok: true, is_booked: false, is_sent: false, total: 0 }));
+    const gw = createRackbeatGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
     for (const entry of rackbeatToolCatalog) {
       const input = sampleInput(entry);
-      // A record that is still a draft, for the tools that check that before they delete.
-      const fetchImpl = vi.fn(async () => Response.json({ ok: true, is_booked: false, is_sent: false, total: 0 }));
-      const gw = createRackbeatGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
+      fetchImpl.mockClear();
       const result = await gw.callTool(entry.name, input!);
       expect(result.isError, `${entry.name}: ${texts(result).join(' ')}`).toBeUndefined();
 
@@ -280,5 +285,6 @@ describe('tool catalog', () => {
         expect(declared, `${entry.name} made ${request.method} ${request.path}`).toContainEqual(request);
       }
     }
-  });
+    // A call per tool, over a hundred tools: more than the default 5 s on a slow runner.
+  }, 30_000);
 });
