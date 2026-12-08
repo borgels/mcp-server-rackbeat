@@ -208,6 +208,9 @@ function sampleOf(schema: Record<string, unknown>): unknown {
 const SAMPLE_OVERRIDES: Record<string, GatewayJsonObject> = {
   // A row must change something.
   set_product_prices: { items: [{ number: '1', sales_price: 149 }] },
+  // A line change must change something.
+  update_receipt_line: { number: '1', lineId: '1', quantity: 2 },
+  update_shipment_line: { id: '1', lineId: '1', quantity: 2 },
 };
 
 function sampleInput(entry: (typeof rackbeatToolCatalog)[number]): GatewayJsonObject {
@@ -264,8 +267,9 @@ describe('tool catalog', () => {
     process.env.RACKBEAT_ENABLE_WRITES = 'true';
     // One gateway for all tools (making one per tool, with its key check, took most of the time); the calls are
     // cleared between tools.
-    // A record that is still a draft, for the tools that check that before they delete.
-    const fetchImpl = vi.fn(async () => Response.json({ ok: true, is_booked: false, is_sent: false, total: 0 }));
+    // A record that is still a draft, for the tools that check that before they delete, and a document that is not
+    // yet marked, for the line tools.
+    const fetchImpl = vi.fn(async () => Response.json({ ok: true, is_booked: false, is_sent: false, is_received: false, is_shipped: false, total: 0 }));
     const gw = createRackbeatGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
     for (const entry of rackbeatToolCatalog) {
       const input = sampleInput(entry);

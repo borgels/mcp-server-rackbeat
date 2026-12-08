@@ -4,6 +4,7 @@ import { dateSchema, documentLine, numberSchema, purchaseHeaderShape } from '../
 import type { ToolDefinition } from './define.js';
 import { createDocumentTool } from './documents.js';
 import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
+import { RECEIPT_LINE_TOOL } from './lines.js';
 
 function partial<T extends z.ZodRawShape>(shape: T): { [K in keyof T]: z.ZodOptional<T[K]> } {
   return Object.fromEntries(Object.entries(shape).map(([key, schema]) => [key, (schema as z.ZodType).optional()])) as never;
@@ -82,7 +83,7 @@ export const PURCHASING_TOOLS: ToolDefinition[] = [
   changeTool({
     name: 'receive_purchase_order',
     title: 'Receive Purchase Order',
-    description: 'Create a goods receipt for what has not been received on a purchase order. Check and adjust it in Rackbeat, then mark it received with mark_receipt_received, which puts the goods in stock.',
+    description: 'Create a goods receipt for what has not been received on a purchase order. For a part delivery, another location or batches, change its lines with update_receipt_line; then mark it received with mark_receipt_received, which puts the goods in stock.',
     method: 'POST',
     path: '/purchase-orders/{number}/create-receipt',
     summary: 'Created goods receipt.',
@@ -105,6 +106,7 @@ export const PURCHASING_TOOLS: ToolDefinition[] = [
     },
   }),
   getTool({ name: 'get_purchase_receipt', title: 'Get Goods Receipt', description: 'One goods receipt with its lines.', path: '/purchase-orders/receipts/{number}', summary: 'Fetched goods receipt.', segments: { number: 'Receipt number.' } }),
+  RECEIPT_LINE_TOOL,
   changeTool({ name: 'mark_receipt_received', title: 'Mark Goods Receipt Received', description: 'Mark a goods receipt as received, so the goods go into stock.', method: 'POST', path: '/purchase-orders/receipts/{number}/mark-received', summary: 'Marked received.', segments: { number: 'Receipt number.' }, functions: [] }),
   changeTool({
     name: 'delete_purchase_order',

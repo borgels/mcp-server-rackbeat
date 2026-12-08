@@ -4,6 +4,7 @@ import { dateSchema, documentLine, numberSchema, salesHeaderShape } from '../rac
 import type { ToolDefinition } from './define.js';
 import { createDocumentTool } from './documents.js';
 import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
+import { SHIPMENT_LINE_TOOL } from './lines.js';
 
 /** Every field optional, for an update. */
 function partial<T extends z.ZodRawShape>(shape: T): { [K in keyof T]: z.ZodOptional<T[K]> } {
@@ -198,7 +199,8 @@ export const SALES_TOOLS: ToolDefinition[] = [
     },
   }),
   getTool({ name: 'get_shipment', title: 'Get Shipment', description: 'One shipment with its lines.', path: '/orders/shipments/{id}', summary: 'Fetched shipment.', segments: { id: 'Shipment id.' } }),
-  changeTool({ name: 'mark_shipment_picked', title: 'Mark Shipment Picked', description: 'Mark all lines of a shipment as picked.', method: 'POST', path: '/orders/shipments/{id}/mark-picked', summary: 'Marked picked.', segments: { id: 'Shipment id.' }, functions: [] }),
+  changeTool({ name: 'mark_shipment_picked', title: 'Mark Shipment Picked', description: 'Mark all lines of a shipment as picked. To pick part of a line, from another location or in batches, use update_shipment_line.', method: 'POST', path: '/orders/shipments/{id}/mark-picked', summary: 'Marked picked.', segments: { id: 'Shipment id.' }, functions: [] }),
+  SHIPMENT_LINE_TOOL,
   changeTool({ name: 'mark_shipment_shipped', title: 'Mark Shipment Shipped', description: 'Mark a shipment as shipped, so stock is drawn.', method: 'POST', path: '/orders/shipments/{id}/mark-shipped', summary: 'Marked shipped.', segments: { id: 'Shipment id.' }, functions: [] }),
 
   // Customer invoices

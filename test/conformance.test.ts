@@ -192,7 +192,8 @@ describe('source', () => {
       }
       expect(Array.isArray(tool.upstream), `${name}: upstream`).toBe(true);
     }
-  });
+    // The first import of the gateway compiles every tool module: more than the default 5 s on a busy runner.
+  }, 30_000);
 
   it.runIf(hasGateway)('labels every tool with business functions from the shared list, once the server says it does', async () => {
     // src/functions.ts is shared. A server says it labels by exporting `<name>ServerInfo` with `functionsVersion`;

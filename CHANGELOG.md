@@ -11,6 +11,9 @@
   the input. Rackbeat's own message is never shown.
 - Item numbers with `/`, `+`, `?` or spaces work: numbers go into the address encoded twice, as Rackbeat asks
   (`ABC/123+DEF` is sent as `ABC%252F123%252BDEF`), and are no longer refused.
+- Part deliveries: `update_receipt_line` and `update_shipment_line` change one line of a goods receipt or shipment
+  before it is marked (quantity, location, batches, and picked for a shipment line). A receipt or shipment that is
+  already marked is not changed.
 
 ## 0.1.0
 
