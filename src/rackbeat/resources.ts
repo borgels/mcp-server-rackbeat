@@ -209,3 +209,28 @@ export function hideBankDetails(value: unknown, depth = 0): unknown {
   }
   return out;
 }
+
+/** Most pages read by readAll: 40 pages of 250 rows. */
+export const READ_ALL_MAX_PAGES = 40;
+
+/**
+ * Every row of a list, page by page (250 a page), up to READ_ALL_MAX_PAGES pages. `complete` is false when there
+ * were more pages than that, or when a page did not say how many pages there are and was full.
+ */
+export async function readAll(
+  client: UpstreamClient,
+  path: string,
+  key: string,
+  query: Record<string, QueryValue> = {},
+): Promise<{ rows: Record<string, unknown>[]; complete: boolean }> {
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 1; page <= READ_ALL_MAX_PAGES; page += 1) {
+    const answer = nestedFailuresAsStatus(await client.get(path, { ...query, page, limit: 250 }));
+    const outer = answer && typeof answer === 'object' && !Array.isArray(answer) ? (answer as Record<string, unknown>) : {};
+    const found = Array.isArray(outer[key]) ? (outer[key] as unknown[]) : [];
+    for (const row of found) if (row && typeof row === 'object' && !Array.isArray(row)) rows.push(row as Record<string, unknown>);
+    const pages = typeof outer.pages === 'number' ? outer.pages : undefined;
+    if (pages !== undefined ? page >= pages : found.length < 250) return { rows, complete: true };
+  }
+  return { rows, complete: false };
+}

@@ -20,6 +20,9 @@
   the address).
 - Bank details are never shown: answers have `has_bank_account` in place of `bank_account` (suppliers, and any
   other answer that carries bank fields).
+- Supplier invoices: `update_supplier_invoice` (not when booked), `delete_supplier_invoice` (only a draft that was
+  never booked), `create_supplier_credit_note`, and `check_supplier_invoice`, invoice control against the purchase
+  order item by item. `book_supplier_invoice` is also labelled `credit_note.issue`, since it books credit notes.
 
 ## 0.1.0
 
