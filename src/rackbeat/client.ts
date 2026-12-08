@@ -1,5 +1,5 @@
 import { ConfigError, readEnvBoolean, readEnvInteger, readEnvString, type Env } from '../config-env.js';
-import { RackbeatHttpError, describeUrl, parseRetryAfterMs, requestIdFrom, SecretRedactor, UpstreamRedirectError } from '../errors.js';
+import { RackbeatHttpError, describeUrl, fieldErrorsOf, type FieldError, parseRetryAfterMs, requestIdFrom, SecretRedactor, UpstreamRedirectError } from '../errors.js';
 import { USER_AGENT } from '../version.js';
 
 export interface RackbeatClientOptions {
@@ -245,13 +245,16 @@ export class RackbeatClient implements UpstreamClient {
       }
 
       if (!response.ok) {
-        // The body is the vendor's text: it is never read into an error, a result or an audit record.
+        // The body is the vendor's text: it is never read into an error, a result or an audit record. Only from a
+        // 422 are the names of the refused fields taken, each with our own reason (fieldErrorsOf).
+        const fields = response.status === 422 ? await readFieldErrors(response) : [];
         await discardBody(response);
         throw new RackbeatHttpError({
           status: response.status,
           url: describeUrl(url),
           retryAfter: response.headers.get('retry-after') ?? undefined,
           requestId: requestIdFrom(response.headers),
+          fields,
         });
       }
 
@@ -466,6 +469,20 @@ async function readUpTo(response: Response, limit: number): Promise<{ bytes: Uin
     offset += chunk.byteLength;
   }
   return { bytes, exceeded };
+}
+
+/** Largest 422 body read for the names of the refused fields. */
+const MAX_FIELD_ERROR_BODY_BYTES = 16 * 1024;
+
+/** The refused fields of a 422 answer, or none when the body is longer than that, not JSON or not in that form. */
+async function readFieldErrors(response: Response): Promise<FieldError[]> {
+  try {
+    const { bytes, exceeded } = await readUpTo(response, MAX_FIELD_ERROR_BODY_BYTES);
+    if (exceeded) return [];
+    return fieldErrorsOf(JSON.parse(new TextDecoder().decode(bytes)) as unknown);
+  } catch {
+    return [];
+  }
 }
 
 async function discardBody(response: Response): Promise<void> {
