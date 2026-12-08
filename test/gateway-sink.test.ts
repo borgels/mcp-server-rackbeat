@@ -3,7 +3,7 @@
 // matched against whole secrets only, see test/gateway-whole-secret.test.ts). The round-7 counterexamples and keys
 // spliced from real outputs.
 import { describe, expect, it } from 'vitest';
-import { createExampleGateway } from '../src/gateway.js';
+import { createRackbeatGateway } from '../src/gateway.js';
 import { visibleTexts } from '../src/key-admission.js';
 import { BASE } from './helpers.js';
 
@@ -27,8 +27,8 @@ function leaked(key: string, outputs: unknown[]): string[] {
 
 const upstream: typeof fetch = async input => {
   const path = (String(input).split('?')[0] ?? '').slice(BASE.length);
-  if (path === '/items/i1') return json({ id: 'i1', name: 'Item one', status: 'open', riskLevel: 'low' });
-  if (path === '/items') return json({ id: 'i2', name: 'n' }, 201);
+  if (path === '/products/i1') return json({ id: 'i1', name: 'Item one', status: 'open', riskLevel: 'low' });
+  if (path === '/orders/1/notes') return json({ id: 'i2', name: 'n' }, 201);
   return json({ message: 'no stub' }, 404);
 };
 
@@ -43,9 +43,9 @@ function holdsKey(key: string, outputs: unknown[]): boolean {
  */
 async function outputs(apiKey: string): Promise<{ refused?: string; outputs: unknown[]; results: unknown[] }> {
   const records: unknown[] = [];
-  let gw: ReturnType<typeof createExampleGateway>;
+  let gw: ReturnType<typeof createRackbeatGateway>;
   try {
-    gw = createExampleGateway({
+    gw = createRackbeatGateway({
       apiKey,
       baseUrl: BASE,
       fetchImpl: upstream,
@@ -56,11 +56,11 @@ async function outputs(apiKey: string): Promise<{ refused?: string; outputs: unk
     return { refused: (error as Error).message, outputs: [(error as Error).message, (error as Error).name], results: [] };
   }
   const results = [
-    await gw.callTool('get_item', { itemId: 'i1' }, { caller: 'person-1', requestId: 'r1' }),
-    await gw.callTool('create_item', { name: 'n' }, { caller: 'person-1', requestId: 'r2' }),
-    await gw.callTool('get_item', { itemId: 'missing' }),
+    await gw.callTool('get_product', { number: 'i1' }, { caller: 'person-1', requestId: 'r1' }),
+    await gw.callTool('add_note', { kind: 'order', number: '1', note: 'n' }, { caller: 'person-1', requestId: 'r2' }),
+    await gw.callTool('get_product', { number: 'missing' }),
     await gw.callTool('no_such_tool', {}),
-    await gw.callTool('get_item', { unknown: 1 }),
+    await gw.callTool('get_product', { unknown: 1 }),
   ];
   return { outputs: [gw.tools, ...records], results };
 }
@@ -84,18 +84,19 @@ describe('the sink check', () => {
 
   it('refuses a key that is not printable ASCII before anything is built from it', () => {
     for (const apiKey of ['URI malformedQz7pX2vK9mWb\uD800', 'Zq7pX2vK9mWb4TnRé', 'Zq7pX2 vK9mWb4TnR8y']) {
-      expect(() => createExampleGateway({ apiKey, baseUrl: BASE }), apiKey).toThrow(/key was refused/);
+      expect(() => createRackbeatGateway({ apiKey, baseUrl: BASE }), apiKey).toThrow(/key was refused/);
     }
   });
 
   it('refuses a key that shares a piece with the tool list', () => {
-    expect(() => createExampleGateway({ apiKey: 'riskLevelQz7pX2vK9mWb', baseUrl: BASE })).toThrow(/key was refused/);
+    expect(() => createRackbeatGateway({ apiKey: 'riskLevelQz7pX2vK9mWb', baseUrl: BASE })).toThrow(/key was refused/);
   });
 
   it('holds for keys spliced from the outputs of a normal session', async () => {
     const base = await outputs('Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU');
     expect(base.refused).toBeUndefined();
-    const texts = [...base.outputs, ...base.results].flatMap(output => visibleTexts(output)).filter(text => text.length >= 6);
+    // The records and results: the tool list is long enough that a window of it is nearly always refused.
+    const texts = [...base.outputs.slice(1), ...base.results].flatMap(output => visibleTexts(output)).filter(text => text.length >= 6);
     let seed = 7;
     const random = (n: number) => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -120,17 +121,17 @@ describe('the sink check', () => {
 
 describe('failure texts', () => {
   it('replaces texts in failure lists of a successful answer, for reads and writes', async () => {
-    const gw = createExampleGateway({
+    const gw = createRackbeatGateway({
       apiKey: PLAIN,
       baseUrl: BASE,
       maxAttempts: 1,
       policy: { enableWrites: true },
       fetchImpl: async () => json({ data: { failures: ['Vendor diagnostic'], errors: ['Vendor diagnostic'] } }),
     });
-    for (const result of [await gw.callTool('get_item', { itemId: 'x' }), await gw.callTool('create_item', { name: 'n' })]) {
+    for (const result of [await gw.callTool('get_product', { number: 'x' }), await gw.callTool('add_note', { kind: 'order', number: '1', note: 'n' })]) {
       expect(JSON.stringify(result)).not.toContain('Vendor');
       expect(result.structuredContent).toMatchObject({
-        data: { failures: [{ message: 'Example API request failed.' }], errors: [{ message: 'Example API request failed.' }] },
+        data: { failures: [{ message: 'Rackbeat API request failed.' }], errors: [{ message: 'Rackbeat API request failed.' }] },
       });
     }
   });
@@ -146,7 +147,7 @@ describe('round 8', () => {
     ] as const) {
       let caught: Error | undefined;
       try {
-        createExampleGateway({ apiKey, baseUrl });
+        createRackbeatGateway({ apiKey, baseUrl });
       } catch (error) {
         caught = error as Error;
       }
@@ -164,16 +165,16 @@ describe('round 8', () => {
       { data: { failures: [{ reason: 'Vendor diagnostic' }], errors: [{ code: 'Vendor diagnostic' }] } },
       { failures: [{ code: 'Vendor diagnostic' }] },
     ]) {
-      const gw = createExampleGateway({
+      const gw = createRackbeatGateway({
         apiKey: PLAIN,
         baseUrl: BASE,
         maxAttempts: 1,
         policy: { enableWrites: true },
         fetchImpl: async () => json(body),
       });
-      for (const result of [await gw.callTool('get_item', { itemId: 'x' }), await gw.callTool('create_item', { name: 'n' })]) {
+      for (const result of [await gw.callTool('get_product', { number: 'x' }), await gw.callTool('add_note', { kind: 'order', number: '1', note: 'n' })]) {
         expect(JSON.stringify(result)).not.toContain('Vendor');
-        expect(JSON.stringify(result.structuredContent)).toContain('"message":"Example API request failed."');
+        expect(JSON.stringify(result.structuredContent)).toContain('"message":"Rackbeat API request failed."');
       }
     }
   });
@@ -186,8 +187,8 @@ describe('round 8', () => {
       },
       async () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.invalid/' } }),
     ] as Array<typeof fetch>) {
-      const gw = createExampleGateway({ apiKey: PLAIN, baseUrl: ADDRESS, allowCustomBaseUrl: true, maxAttempts: 1, fetchImpl });
-      const result = await gw.callTool('get_item', { itemId: 'x' });
+      const gw = createRackbeatGateway({ apiKey: PLAIN, baseUrl: ADDRESS, allowCustomBaseUrl: true, maxAttempts: 1, fetchImpl });
+      const result = await gw.callTool('get_product', { number: 'x' });
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result)).not.toContain('vendor-name');
     }
