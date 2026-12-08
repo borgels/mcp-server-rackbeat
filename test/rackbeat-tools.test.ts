@@ -220,6 +220,68 @@ describe('documents', () => {
   });
 });
 
+describe('part deliveries', () => {
+  it('receives part of a line on another location in batches, on a receipt that is not yet received', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/purchase-orders/receipts/2001`]: { body: { purchase_order_receipt: { number: 2001, is_received: false } } },
+      [`PUT ${BASE}/purchase-orders/receipts/2001/lines/31`]: { body: { purchase_order_receipt_line: { id: 31, quantity: 30 } } },
+    });
+    const result = await gw.callTool('update_receipt_line', {
+      number: 2001,
+      lineId: 31,
+      quantity: 30,
+      location_id: 1036,
+      batches: [{ number: 'B-2026-11', quantity: 30 }],
+    });
+    expect(result.isError).toBeUndefined();
+    expect(calls(fetchImpl).map(c => `${c.method} ${c.url.pathname}`)).toEqual([
+      'GET /api/purchase-orders/receipts/2001',
+      'PUT /api/purchase-orders/receipts/2001/lines/31',
+    ]);
+    expect(calls(fetchImpl)[1]?.body).toEqual({ quantity: 30, location_id: '1036', batches: [{ number: 'B-2026-11', quantity: 30 }] });
+    expect(JSON.stringify(result.structuredContent)).not.toContain('kept the quantity');
+  });
+
+  it('says so when Rackbeat kept another quantity on the line', async () => {
+    const { gw } = gateway({
+      [`GET ${BASE}/purchase-orders/receipts/2002`]: { body: { purchase_order_receipt: { number: 2002, is_received: false } } },
+      [`PUT ${BASE}/purchase-orders/receipts/2002/lines/32`]: { body: { purchase_order_receipt_line: { id: 32, quantity: 500 } } },
+    });
+    const result = await gw.callTool('update_receipt_line', { number: 2002, lineId: 32, quantity: 30 });
+    expect(result.isError).toBeUndefined();
+    expect(texts(result).join(' ')).toContain('Rackbeat kept the quantity of the line at 500, not 30');
+  });
+
+  it('picks part of a shipment line and marks it picked', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/orders/shipments/41`]: { body: { order_shipment: { id: 41, is_shipped: false } } },
+      [`PUT ${BASE}/orders/shipments/41/lines/7`]: { body: { order_shipment_line: { id: 7, quantity: 2, is_picked: true } } },
+    });
+    const result = await gw.callTool('update_shipment_line', { id: 41, lineId: 7, quantity: 2, picked: true });
+    expect(result.isError).toBeUndefined();
+    expect(calls(fetchImpl)[1]?.body).toEqual({ quantity: 2, picked: true });
+  });
+
+  it('never changes a line of a receipt or shipment that is marked, or when Rackbeat does not say, or with nothing to change', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/purchase-orders/receipts/2003`]: { body: { purchase_order_receipt: { number: 2003, is_received: true } } },
+      [`GET ${BASE}/orders/shipments/42`]: { body: { order_shipment: { id: 42, is_shipped: true } } },
+      [`GET ${BASE}/orders/shipments/43`]: { body: { order_shipment: { id: 43 } } },
+    });
+    for (const [tool, input] of [
+      ['update_receipt_line', { number: 2003, lineId: 1, quantity: 1 }],
+      ['update_shipment_line', { id: 42, lineId: 1, quantity: 1 }],
+      ['update_shipment_line', { id: 43, lineId: 1, picked: true }],
+      ['update_shipment_line', { id: 43, lineId: 1 }],
+    ] as const) {
+      const result = await gw.callTool(tool, input);
+      expect(result.isError, `${tool} ${JSON.stringify(input)}`).toBe(true);
+      expect(texts(result).join(' ')).toContain('Nothing was changed');
+    }
+    expect(calls(fetchImpl).every(c => c.method === 'GET')).toBe(true);
+  });
+});
+
 describe('what no tool can do', () => {
   it('sends no bank details or payment type for a supplier', async () => {
     const { gw, fetchImpl } = gateway({});

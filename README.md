@@ -76,6 +76,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Rackbeat
 | `rackbeat_list_shipments` | List shipments (picking lists): what is picked and shipped. |
 | `rackbeat_get_shipment` | One shipment with its lines. |
 | `rackbeat_mark_shipment_picked` *(write)* | Mark all lines of a shipment as picked. |
+| `rackbeat_update_shipment_line` *(write)* | Change one line of a shipment before it is shipped: quantity (part delivery), location, batches, picked. |
 | `rackbeat_mark_shipment_shipped` *(write)* | Mark a shipment as shipped, so stock is drawn. |
 | `rackbeat_list_customer_invoices` | List or search customer invoices and credit notes. |
 | `rackbeat_get_customer_invoice` | One customer invoice or credit note with lines, totals and balance. |
@@ -100,6 +101,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Rackbeat
 | `rackbeat_receive_purchase_order` *(write)* | Create a goods receipt for what has not been received on a purchase order. |
 | `rackbeat_list_purchase_receipts` | List goods receipts: what has arrived and what is waiting to be received. |
 | `rackbeat_get_purchase_receipt` | One goods receipt with its lines. |
+| `rackbeat_update_receipt_line` *(write)* | Change one line of a goods receipt before it is received: quantity (part delivery), location, batches. |
 | `rackbeat_mark_receipt_received` *(write)* | Mark a goods receipt as received, so the goods go into stock. |
 | `rackbeat_delete_purchase_order` *(delete/cancel)* | Delete a purchase order that is still a draft. |
 | `rackbeat_list_supplier_invoices` | List or search supplier invoices. |
