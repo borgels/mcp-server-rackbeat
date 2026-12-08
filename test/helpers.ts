@@ -8,13 +8,16 @@ import { createServer } from '../src/server.js';
 
 export const BASE = 'https://app.rackbeat.com/api';
 
-export type Stub = { status?: number; body?: unknown; raw?: string };
+export type StubAnswer = { status?: number; body?: unknown; raw?: string };
+/** An answer, or a function of the request URL giving one (for paged lists). */
+export type Stub = StubAnswer | ((url: URL) => StubAnswer);
 
 /** A fetch stub keyed by "METHOD URL" (URL without query string). Unknown routes answer 404. */
 export function stubFetch(routes: Record<string, Stub>) {
   return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input).split('?')[0] ?? '';
-    const stub = routes[`${init?.method ?? 'GET'} ${url}`];
+    const route = routes[`${init?.method ?? 'GET'} ${url}`];
+    const stub = typeof route === 'function' ? route(new URL(String(input))) : route;
     if (!stub) {
       return new Response(JSON.stringify({ message: `no stub for ${url}` }), {
         status: 404,

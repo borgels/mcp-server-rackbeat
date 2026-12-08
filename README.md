@@ -26,6 +26,9 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server for [Rackbeat
 | `rackbeat_list_item_tracking` | Batches (with expiry dates) or serial numbers of one item. |
 | `rackbeat_list_product_suppliers` | The suppliers of one product, with their prices and product numbers. |
 | `rackbeat_get_reorder_list` | What to reorder, from Rackbeat's reordering report: current and expected stock against the minimum, and the default supplier, in a fixed form. |
+| `rackbeat_get_reorder_suggestion` | What to buy from each supplier: items to reorder from the whole report, grouped by default supplier, with a suggested quantity and lines ready for `create_purchase_order`. |
+| `rackbeat_get_incoming_goods` | What is on its way: open purchase order lines across purchase orders, with the quantity outstanding, expected date and whether it is late. |
+| `rackbeat_get_delivery_status` | Can we deliver: unshipped order lines against stock and goods on their way, earliest delivery first, and per order whether it can ship in full. |
 | `rackbeat_create_product` *(write)* | Create a product. |
 | `rackbeat_update_product` *(write)* | Change a product: name, prices, group, unit, minimum stock, default supplier or location, barred. |
 | `rackbeat_set_product_prices` *(write, batch)* | Set sales price, recommended cost price, minimum stock or minimum order on up to 200 products in one call, one request per product. |

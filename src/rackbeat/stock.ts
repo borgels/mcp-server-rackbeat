@@ -1,7 +1,7 @@
 import { z } from 'zod/v4';
 import { nestedFailuresAsStatus } from '../errors.js';
 import type { UpstreamClient } from './client.js';
-import { fillPath, unwrap } from './resources.js';
+import { fillPath, readAll, unwrap } from './resources.js';
 
 /**
  * The answers in a fixed form for the most asked stock questions ("how many do we have", "what must we reorder").
@@ -103,12 +103,7 @@ export async function getReorderList(
   client: UpstreamClient,
   input: { onlyToReorder?: boolean; page?: number; limit?: number },
 ) {
-  const answer = record(
-    nestedFailuresAsStatus(
-      await client.get('/reports/reordering', { page: input.page, limit: input.limit }),
-    ),
-  );
-  const rows = (Array.isArray(answer.items) ? answer.items : []).map(record).map(item => ({
+  const rowOf = (item: Record<string, unknown>) => ({
     number: text(item.number),
     name: text(item.name),
     unit: text(record(item.unit).name),
@@ -119,11 +114,25 @@ export async function getReorderList(
     shouldReorder: typeof item.should_reorder === 'boolean' ? item.should_reorder : null,
     reorderSoon: typeof item.reorder_soon === 'boolean' ? item.reorder_soon : null,
     defaultSupplier: party(item.default_supplier),
-  }));
+  });
+  if (input.onlyToReorder === false) {
+    const answer = record(nestedFailuresAsStatus(await client.get('/reports/reordering', { page: input.page, limit: input.limit })));
+    return {
+      items: (Array.isArray(answer.items) ? answer.items : []).map(record).map(rowOf),
+      page: quantity(answer.page),
+      pages: quantity(answer.pages),
+      total: quantity(answer.total),
+    };
+  }
+  // The whole report is read and filtered first, then paged, so no item to reorder hides on a later page.
+  const report = await readAll(client, '/reports/reordering', 'items');
+  const rows = report.rows.map(rowOf).filter(row => row.shouldReorder === true || row.reorderSoon === true);
+  const limit = input.limit ?? 50;
+  const page = input.page ?? 1;
   return {
-    items: input.onlyToReorder === false ? rows : rows.filter(row => row.shouldReorder === true || row.reorderSoon === true),
-    page: quantity(answer.page),
-    pages: quantity(answer.pages),
-    total: quantity(answer.total),
+    items: rows.slice((page - 1) * limit, page * limit),
+    page,
+    pages: Math.max(1, Math.ceil(rows.length / limit)),
+    total: rows.length,
   };
 }

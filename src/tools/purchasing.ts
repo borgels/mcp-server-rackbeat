@@ -9,6 +9,7 @@ import { READ_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
 import { NotSentError } from '../rackbeat/checks.js';
 import type { UpstreamClient } from '../rackbeat/client.js';
 import { checkSupplierInvoice, invoiceCheckShape } from '../rackbeat/invoice-check.js';
+import { getIncoming, getReorderSuggestion, incomingShape, reorderSuggestionShape } from '../rackbeat/planning.js';
 import { fillPath, unwrap } from '../rackbeat/resources.js';
 import { nestedFailuresAsStatus } from '../errors.js';
 import { defineTool } from './define.js';
@@ -66,6 +67,43 @@ async function requireUnbookedSupplierInvoice(client: UpstreamClient, input: Rec
 }
 
 export const PURCHASING_TOOLS: ToolDefinition[] = [
+  defineTool({
+    name: 'rackbeat_get_reorder_suggestion',
+    title: 'Get Reorder Suggestion (Rackbeat)',
+    description:
+      "What to buy from each supplier: the items Rackbeat's reordering report marks to reorder now (and soon, unless includeSoon is false), from the whole report, grouped by default supplier, with a suggested quantity up to the minimum stock and at least the minimum order. Each group has purchaseOrderLines ready for create_purchase_order.",
+    inputShape: {
+      supplierNumber: numberSchema.optional().describe('Only items with this default supplier.'),
+      includeSoon: z.boolean().optional().describe('Also items to reorder soon. Default true.'),
+    },
+    outputShape: reorderSuggestionShape,
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Fetched reorder suggestion.',
+    upstream: [{ access: 'read', method: 'GET', path: '/reports/reordering' }],
+    functions: [],
+    handler: async (client: UpstreamClient, input: { supplierNumber?: string; includeSoon?: boolean }) => getReorderSuggestion(client, input),
+  }),
+  defineTool({
+    name: 'rackbeat_get_incoming_goods',
+    title: 'Get Incoming Goods (Rackbeat)',
+    description:
+      'What is on its way: lines of booked purchase orders not yet fully received, across purchase orders, with the quantity outstanding, the expected date and whether it is late. Earliest first. Narrow by supplier or item.',
+    inputShape: {
+      supplierNumber: numberSchema.optional().describe('Only purchase orders to this supplier.'),
+      itemNumber: numberSchema.optional().describe('Only this item.'),
+    },
+    outputShape: incomingShape,
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Fetched incoming goods.',
+    upstream: [
+      { access: 'read', method: 'GET', path: '/purchase-orders' },
+      { access: 'read', method: 'GET', path: '/purchase-orders/{number}/lines' },
+    ],
+    functions: [],
+    handler: async (client: UpstreamClient, input: { supplierNumber?: string; itemNumber?: string }) => getIncoming(client, input),
+  }),
   listTool({
     name: 'list_purchase_orders',
     title: 'List Purchase Orders',
