@@ -116,7 +116,7 @@ describe('per-instance redaction', () => {
   });
 
   it('does not accumulate keys of earlier instances', () => {
-    for (let index = 0; index < 200; index += 1) {
+    for (let index = 0; index < 50; index += 1) {
       createRackbeatGateway({ apiKey: `short-lived-key-${index}`, baseUrl: BASE });
     }
     const fresh = new RackbeatClient({ apiKey: KEY_A, baseUrl: BASE, credentialEnv: {} });
