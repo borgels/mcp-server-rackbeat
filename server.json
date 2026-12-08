@@ -8,39 +8,5 @@
     "source": "github"
   },
   "version": "0.1.0",
-  "packages": [
-    {
-      "registryType": "npm",
-      "registryBaseUrl": "https://registry.npmjs.org",
-      "identifier": "mcp-server-rackbeat",
-      "version": "0.1.0",
-      "runtimeHint": "npx",
-      "transport": {
-        "type": "stdio"
-      },
-      "environmentVariables": [
-        {
-          "name": "RACKBEAT_API_KEY",
-          "description": "API key of the Rackbeat account (Company settings > API).",
-          "isRequired": true,
-          "isSecret": true
-        },
-        {
-          "name": "RACKBEAT_ENABLE_WRITES",
-          "description": "Enable the write tools.",
-          "format": "boolean",
-          "default": "false"
-        },
-        {
-          "name": "RACKBEAT_DISABLED_TOOLS",
-          "description": "Comma-separated tool names to disable."
-        },
-        {
-          "name": "RACKBEAT_AUDIT_LOG",
-          "description": "Path of the JSONL audit log. Write tools refuse to run if it cannot be written.",
-          "format": "filepath"
-        }
-      ]
-    }
-  ]
+  "websiteUrl": "https://github.com/borgels/mcp-server-rackbeat#quick-start"
 }

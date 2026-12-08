@@ -27,6 +27,9 @@
   refused when the document is done (shipped, received, invoiced, booked, cancelled) or Rackbeat does not say.
 - `set_supplier_price` and `set_customer_group_price`.
 - `list_location_stock`: what is on one or more locations.
+- The package is not on npm: README and server.json no longer offer `npx`; install from the tarball on the GitHub
+  release. `release.yml` attaches the tarball to a release for the tag and skips npm and the MCP Registry until the
+  repository variable `NPM_PUBLISH` is `true`.
 
 ## 0.1.0
 
