@@ -66,9 +66,8 @@ const productFilters = {
   updatedFrom: filters.updatedFrom,
 };
 
-// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
-// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
-// create a supplier name theirs.
+// The write tools here (products, bills of materials, batches, prices) carry out none of the business functions in
+// src/functions.ts, so their `functions` is [].
 export const ITEM_TOOLS: ToolDefinition[] = [
   listTool({
     name: 'list_products',

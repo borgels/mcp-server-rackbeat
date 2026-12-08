@@ -66,9 +66,6 @@ const partyFilters = {
 };
 
 /** The records a note can be put on, with the path of their notes. */
-// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
-// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
-// create a supplier name theirs.
 export const NOTE_PATHS = {
   order: '/orders/{number}/notes',
   customer: '/customers/{number}/notes',
@@ -80,6 +77,8 @@ export const NOTE_PATHS = {
 
 type NoteKind = keyof typeof NOTE_PATHS;
 
+// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts; only
+// create_supplier names one (supplier.create).
 export const PARTNER_TOOLS: ToolDefinition[] = [
   listTool({ name: 'list_customers', title: 'List Customers', description: 'List or search customers.', path: '/customers', summary: 'Listed customers.', filters: partyFilters }),
   getTool({ name: 'get_customer', title: 'Get Customer', description: 'One customer with addresses, e-mails, terms and group.', path: '/customers/{number}', summary: 'Fetched customer.', segments: { number: 'Customer number.' } }),
