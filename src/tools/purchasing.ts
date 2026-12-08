@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { draftRead, requireDraft, type DraftCheck } from '../rackbeat/checks.js';
+import { draftReads, requireDraft, type DraftCheck } from '../rackbeat/checks.js';
 import { dateSchema, documentLine, numberSchema, purchaseHeaderShape } from '../rackbeat/resources.js';
 import type { ToolDefinition } from './define.js';
 import { createDocumentTool } from './documents.js';
@@ -33,6 +33,7 @@ const PURCHASE_DRAFT: DraftCheck = {
   key: 'purchase_order',
   what: 'purchase order',
   instead: 'Cancel it with cancel_purchase_order instead.',
+  history: [{ path: '/purchase-orders/{number}/receipts', key: 'purchase_order_receipts' }],
 };
 
 // A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
@@ -114,7 +115,7 @@ export const PURCHASING_TOOLS: ToolDefinition[] = [
     summary: 'Deleted purchase order.',
     segments: { number: 'Purchase order number.' },
     destructive: true,
-    extraUpstream: [draftRead(PURCHASE_DRAFT)],
+    extraUpstream: draftReads(PURCHASE_DRAFT),
     before: requireDraft(PURCHASE_DRAFT),
     functions: [],
   }),

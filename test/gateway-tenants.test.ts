@@ -263,7 +263,7 @@ describe('tool catalog', () => {
     for (const entry of rackbeatToolCatalog) {
       const input = sampleInput(entry);
       // A record that is still a draft, for the tools that check that before they delete.
-      const fetchImpl = vi.fn(async () => Response.json({ ok: true, is_booked: false, is_sent: false }));
+      const fetchImpl = vi.fn(async () => Response.json({ ok: true, is_booked: false, is_sent: false, total: 0 }));
       const gw = createRackbeatGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
       const result = await gw.callTool(entry.name, input!);
       expect(result.isError, `${entry.name}: ${texts(result).join(' ')}`).toBeUndefined();
