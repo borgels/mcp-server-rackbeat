@@ -1,6 +1,7 @@
 // The Rackbeat tools against answers in the form of Rackbeat's API reference (developer.rackbeat.com).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { rackbeatToolCatalog, type GatewayJsonValue } from '../src/gateway.js';
+import { historyOf } from '../src/rackbeat/checks.js';
 import { todayInDenmark } from '../src/rackbeat/resources.js';
 import { BASE, gateway, texts } from './helpers.js';
 
@@ -104,12 +105,13 @@ describe('documents', () => {
 
   it('deletes an order that is a draft, after reading it', async () => {
     const { gw, fetchImpl } = gateway({
-      [`GET ${BASE}/orders/5001`]: { body: { order: { number: 5001, is_booked: false, is_shipped: false } } },
+      [`GET ${BASE}/orders/5001`]: { body: { order: { number: 5001, is_booked: false, is_shipped: false, booked_at: null, booked_by: '' } } },
+      [`GET ${BASE}/orders/5001/shipments`]: { status: 206, body: { order_shipments: [], total: 0, pages: 0, page: 1, limit: 1 } },
       [`DELETE ${BASE}/orders/5001`]: { status: 200, body: {} },
     });
     const result = await gw.callTool('delete_order', { number: 5001 });
     expect(result.isError).toBeUndefined();
-    expect(calls(fetchImpl).map(c => c.method)).toEqual(['GET', 'DELETE']);
+    expect(calls(fetchImpl).map(c => `${c.method} ${c.url.pathname}`)).toEqual(['GET /api/orders/5001', 'GET /api/orders/5001/shipments', 'DELETE /api/orders/5001']);
   });
 
   it('never deletes a booked order, an invoice that is booked, or a sent offer', async () => {
@@ -140,12 +142,54 @@ describe('documents', () => {
     const { gw, fetchImpl } = gateway({
       [`GET ${BASE}/orders/offers/3002`]: { body: { offer: { number: 3002, is_sent: false, is_accepted: false } } },
       [`DELETE ${BASE}/orders/offers/3002`]: { status: 200, body: {} },
-      [`GET ${BASE}/customer-invoices/7002`]: { body: { customer_invoice: { number: 7002, is_booked: false } } },
+      [`GET ${BASE}/customer-invoices/7002`]: { body: { customer_invoice: { number: 7002, is_booked: false, related_invoice_numbers: [] } } },
+      [`GET ${BASE}/customer-invoices/7002/shipments`]: { status: 206, body: { order_shipments: [], total: 0 } },
       [`DELETE ${BASE}/customer-invoices/7002`]: { status: 200, body: {} },
     });
     expect((await gw.callTool('delete_offer', { number: 3002 })).isError).toBeUndefined();
     expect((await gw.callTool('delete_customer_invoice', { number: 7002 })).isError).toBeUndefined();
-    expect(calls(fetchImpl).map(c => c.method)).toEqual(['GET', 'DELETE', 'GET', 'DELETE']);
+    expect(calls(fetchImpl).map(c => c.method)).toEqual(['GET', 'DELETE', 'GET', 'GET', 'DELETE']);
+  });
+
+  it('never deletes a record that was booked, sent or used before and is a draft again', async () => {
+    const { gw, fetchImpl } = gateway({
+      // Reopened: no flag is set any more, but Rackbeat still says when and by whom it was booked.
+      [`GET ${BASE}/orders/5101`]: { body: { order: { number: 5101, is_booked: false, booked_at: '2026-11-03 10:12:00', booked_by: '' } } },
+      [`GET ${BASE}/orders/5102`]: { body: { order: { number: 5102, is_booked: false, booked_at: null, booked_by: 'Mette Hansen' } } },
+      // A draft order that a shipment was made from.
+      [`GET ${BASE}/orders/5103`]: { body: { order: { number: 5103, is_booked: false } } },
+      [`GET ${BASE}/orders/5103/shipments`]: { status: 206, body: { order_shipments: [{ id: 1 }], total: 1 } },
+      // Rackbeat does not say whether a shipment was made from it.
+      [`GET ${BASE}/orders/5104`]: { body: { order: { number: 5104, is_booked: false } } },
+      [`GET ${BASE}/orders/5104/shipments`]: { body: { message: 'Ok' } },
+      // A reopened purchase order that was approved, sent or received before.
+      [`GET ${BASE}/purchase-orders/9101`]: { body: { purchase_order: { number: 9101, is_booked: false, approved_by: { name: 'Lars' } } } },
+      [`GET ${BASE}/purchase-orders/9102`]: { body: { purchase_order: { number: 9102, is_booked: false, received_at: '2026-11-04' } } },
+      [`GET ${BASE}/purchase-orders/9103`]: { body: { purchase_order: { number: 9103, is_booked: false } } },
+      [`GET ${BASE}/purchase-orders/9103/receipts`]: { status: 206, body: { purchase_order_receipts: [], total: 2 } },
+      // An invoice with a credit note made from it, and one that was mailed.
+      [`GET ${BASE}/customer-invoices/7101`]: { body: { customer_invoice: { number: 7101, is_booked: false, related_invoice_numbers: [7102] } } },
+      [`GET ${BASE}/customer-invoices/7103`]: { body: { customer_invoice: { number: 7103, is_booked: false, mailed_at: '2026-11-05 08:00:00' } } },
+      // An offer that is a draft again after it was sent.
+      [`GET ${BASE}/orders/offers/3101`]: { body: { offer: { number: 3101, is_sent: false, sent_at: '2026-11-01 09:00:00' } } },
+    });
+    for (const [tool, number] of [
+      ['delete_order', 5101],
+      ['delete_order', 5102],
+      ['delete_order', 5103],
+      ['delete_order', 5104],
+      ['delete_purchase_order', 9101],
+      ['delete_purchase_order', 9102],
+      ['delete_purchase_order', 9103],
+      ['delete_customer_invoice', 7101],
+      ['delete_customer_invoice', 7103],
+      ['delete_offer', 3101],
+    ] as const) {
+      const result = await gw.callTool(tool, { number });
+      expect(result.isError, `${tool} ${number}`).toBe(true);
+      expect(texts(result).join(' '), `${tool} ${number}`).toContain('Nothing was changed');
+    }
+    expect(calls(fetchImpl).every(c => c.method === 'GET')).toBe(true);
   });
 
   it('marks the tools that bill or book with their business function', () => {
@@ -211,6 +255,19 @@ describe('stock', () => {
     expect(result.isError).toBe(true);
     expect(texts(result).join(' ')).toContain('Nothing was changed');
     expect(texts(result).join(' ')).not.toContain('note field');
+  });
+});
+
+describe('history of a record', () => {
+  it('reads flags, history fields and records made from it, and nothing else', () => {
+    expect(historyOf({ is_booked: false, is_sent: false, booked_at: '', booked_by: null, approved_by: {}, related_invoice_numbers: [] })).toBeUndefined();
+    expect(historyOf({ is_booked: false, created_at: '2026-11-01 10:00:00', updated_at: '2026-11-02 10:00:00', deliver_at: '2026-12-01', preferred_delivery_date: '2026-12-01' })).toBeUndefined();
+    expect(historyOf({ booked_at: '0000-00-00 00:00:00' })).toBeUndefined();
+    expect(historyOf({ is_partly_credited: true })).toBe('is_partly_credited');
+    expect(historyOf({ booked_at: '2026-11-03 10:12:00' })).toBe('booked_at');
+    expect(historyOf({ delivered_at: '2026-11-03' })).toBe('delivered_at');
+    expect(historyOf({ emailed_by: { id: 1 } })).toBe('emailed_by');
+    expect(historyOf({ related_invoice_numbers: [7102] })).toBe('related_invoice_numbers');
   });
 });
 

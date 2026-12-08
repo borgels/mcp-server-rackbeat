@@ -77,7 +77,10 @@ const upstream: typeof fetch = async (input, init) => {
       return new Response(null, { status: 302, headers: { location: `https://elsewhere.test/${FRAGMENT}?k=${KEY}` } });
     case '/products/network':
       throw new TypeError(`fetch failed for ${KEY}`, { cause: Object.assign(new Error(`connect ${FRAGMENT}`), { code: FRAGMENT }) });
-    // A delete that reads the record first (still a draft), then is refused or redirected.
+    // A delete that reads the record and its shipments first (still a draft), then is refused or redirected.
+    case '/orders/combined/shipments':
+    case '/orders/combined-redirect/shipments':
+      return json({ order_shipments: [], total: 0 });
     case '/orders/combined':
       if (init?.method === 'DELETE') return json({ message: `delete rejected ${FRAGMENT}`, code: FRAGMENT }, 401);
       return json({ order: { is_booked: false, name: KEY } });

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A draft is deleted only when it has never been more than a draft: a reopened order, offer, customer invoice or
+  purchase order that was booked, sent, approved or received before (`booked_at`, `booked_by`, `approved_by`,
+  `received_at` and the like), or that a shipment, goods receipt or credit note was made from, is refused. When
+  Rackbeat's answer does not settle it, nothing is deleted.
+
 ## 0.1.0
 
 First version, built from Rackbeat's public API reference (developer.rackbeat.com).

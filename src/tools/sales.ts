@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { draftRead, requireDraft, type DraftCheck } from '../rackbeat/checks.js';
+import { draftReads, requireDraft, type DraftCheck } from '../rackbeat/checks.js';
 import { dateSchema, documentLine, numberSchema, salesHeaderShape } from '../rackbeat/resources.js';
 import type { ToolDefinition } from './define.js';
 import { createDocumentTool } from './documents.js';
@@ -44,13 +44,20 @@ const invoiceBody = {
   lines,
 };
 
-const ORDER_DRAFT: DraftCheck = { path: '/orders/{number}', key: 'order', what: 'order', instead: 'Cancel it with cancel_order instead.' };
+const ORDER_DRAFT: DraftCheck = {
+  path: '/orders/{number}',
+  key: 'order',
+  what: 'order',
+  instead: 'Cancel it with cancel_order instead.',
+  history: [{ path: '/orders/{number}/shipments', key: 'order_shipments' }],
+};
 const OFFER_DRAFT: DraftCheck = { path: '/orders/offers/{number}', key: 'offer', what: 'offer', instead: 'Reject it with reject_offer instead.', statusFlag: 'is_sent' };
 const INVOICE_DRAFT: DraftCheck = {
   path: '/customer-invoices/{number}',
   key: 'customer_invoice',
   what: 'invoice',
   instead: 'Make a credit note with create_credit_note instead.',
+  history: [{ path: '/customer-invoices/{number}/shipments', key: 'order_shipments' }],
 };
 
 // A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
@@ -90,7 +97,7 @@ export const SALES_TOOLS: ToolDefinition[] = [
     summary: 'Deleted offer.',
     segments: { number: 'Offer number.' },
     destructive: true,
-    extraUpstream: [draftRead(OFFER_DRAFT)],
+    extraUpstream: draftReads(OFFER_DRAFT),
     before: requireDraft(OFFER_DRAFT),
     functions: [],
   }),
@@ -169,7 +176,7 @@ export const SALES_TOOLS: ToolDefinition[] = [
     summary: 'Deleted order.',
     segments: { number: 'Order number.' },
     destructive: true,
-    extraUpstream: [draftRead(ORDER_DRAFT)],
+    extraUpstream: draftReads(ORDER_DRAFT),
     before: requireDraft(ORDER_DRAFT),
     functions: [],
   }),
@@ -251,7 +258,7 @@ export const SALES_TOOLS: ToolDefinition[] = [
     summary: 'Deleted customer invoice.',
     segments: { number: 'Invoice number.' },
     destructive: true,
-    extraUpstream: [draftRead(INVOICE_DRAFT)],
+    extraUpstream: draftReads(INVOICE_DRAFT),
     before: requireDraft(INVOICE_DRAFT),
     functions: [],
   }),
