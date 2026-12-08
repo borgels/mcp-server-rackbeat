@@ -143,7 +143,7 @@ export const ITEM_TOOLS: ToolDefinition[] = [
     name: 'rackbeat_get_reorder_list',
     title: 'Get Reorder List (Rackbeat)',
     description:
-      "What to reorder, from Rackbeat's reordering report: current and expected stock against the minimum, and the default supplier, in a fixed form. By default only the rows on the page Rackbeat marks to reorder now or soon; give onlyToReorder false for every row. Page through with page and limit.",
+      "What to reorder, from Rackbeat's reordering report: current and expected stock against the minimum, and the default supplier, in a fixed form. By default only the items Rackbeat marks to reorder now or soon, from the whole report; give onlyToReorder false for every row. Page through with page and limit. For quantities to buy per supplier use get_reorder_suggestion.",
     inputShape: {
       onlyToReorder: z.boolean().optional().describe('Only rows Rackbeat marks to reorder now or soon. Default true.'),
       page: pageShape.page,

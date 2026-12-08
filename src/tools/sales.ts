@@ -1,7 +1,10 @@
 import { z } from 'zod/v4';
 import { draftReads, requireDraft, type DraftCheck } from '../rackbeat/checks.js';
 import { dateSchema, documentLine, numberSchema, salesHeaderShape } from '../rackbeat/resources.js';
-import type { ToolDefinition } from './define.js';
+import { defineTool, type ToolDefinition } from './define.js';
+import { READ_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
+import type { UpstreamClient } from '../rackbeat/client.js';
+import { deliveryShape, getDeliveryStatus } from '../rackbeat/planning.js';
 import { createDocumentTool } from './documents.js';
 import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
 import { DOCUMENT_LINE_TOOLS, SHIPMENT_LINE_TOOL } from './lines.js';
@@ -137,6 +140,24 @@ export const SALES_TOOLS: ToolDefinition[] = [
       deliveryDateTo: filters.date('order_delivery_date_to', 'Delivery date up to', true),
       isBooked: filters.bool('is_booked', 'Only booked orders.'),
     },
+  }),
+  defineTool({
+    name: 'rackbeat_get_delivery_status',
+    title: 'Get Delivery Status (Rackbeat)',
+    description:
+      'Can we deliver: the unshipped lines of booked orders against stock and goods on their way. Stock goes to the earliest delivery date first; each line says what stock covers, what purchase orders cover of the rest, and in_stock, partly_in_stock, on_its_way or short. Per order: whether it can be shipped in full now. Narrow by customer, item or delivery date.',
+    inputShape: {
+      customerNumber: numberSchema.optional().describe("Only this customer's orders (stock still goes to earlier orders first)."),
+      itemNumber: numberSchema.optional().describe('Only this item.'),
+      deliveryDateTo: dateSchema.optional().describe('Only lines to be delivered by this date (YYYY-MM-DD).'),
+    },
+    outputShape: deliveryShape,
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Fetched delivery status.',
+    upstream: [{ access: 'read', method: 'GET', path: '/orders/unshipped-lines' }],
+    functions: [],
+    handler: async (client: UpstreamClient, input: { customerNumber?: string; itemNumber?: string; deliveryDateTo?: string }) => getDeliveryStatus(client, input),
   }),
   createDocumentTool({ name: 'create_order', title: 'Create Order', description: 'Create a sales order for a customer.', path: '/orders', draftPath: '/orders/drafts', body: orderBody, summary: 'Created order.', functions: [] }),
   changeTool({ name: 'update_order', title: 'Update Order', description: 'Change an order: dates, references, address, note. Only the fields given are changed; lines, when given, replace all lines (use add_order_line to add one).', method: 'PUT', path: '/orders/{number}', summary: 'Updated order.', segments: { number: 'Order number.' }, body: partial(orderBody), functions: [] }),

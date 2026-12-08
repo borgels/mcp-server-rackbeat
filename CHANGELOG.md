@@ -30,6 +30,11 @@
 - The package is not on npm: README and server.json no longer offer `npx`; install from the tarball on the GitHub
   release. `release.yml` attaches the tarball to a release for the tag and skips npm and the MCP Registry until the
   repository variable `NPM_PUBLISH` is `true`.
+- Planning answers in a fixed form: `get_reorder_suggestion` (what to buy per supplier, with quantities and lines for
+  `create_purchase_order`), `get_incoming_goods` (what is on its way, across purchase orders) and
+  `get_delivery_status` (which orders can be shipped from stock or goods on their way).
+- `get_reorder_list` reads the whole reordering report before it filters, so an item to reorder on a later page of
+  the report is no longer missed; page and limit now page the filtered items.
 
 ## 0.1.0
 
