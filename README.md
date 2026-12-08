@@ -286,7 +286,12 @@ not held to these guarantees.
   fixed text, the HTTP status, numbers we parse (Retry-After), and codes from
   a fixed list we wrote down; never a response body, a vendor message or
   code, a redirect's `Location`, a type or field name from the vendor, or
-  the message of an error thrown while reading a response. A failure kept
+  the message of an error thrown while reading a response. One exception,
+  so the AI can correct its input: a 422 names the fields Rackbeat refused
+  (only keys in the form of a field name, `lines.0.item_id`: letters, digits,
+  underscores and dots, at most 10), each with a short reason of our own
+  chosen from the kind of Rackbeat's message; the message itself is never
+  shown, since it can quote the input. A failure kept
   inside an otherwise returned result is the status or a fixed text as well.
   Errors never quote the key, the configured address or a refused configuration value (a timeout names its limit in milliseconds).
 - **(c) Results go only to the tenant whose key it is.** One gateway

@@ -6,6 +6,9 @@
   purchase order that was booked, sent, approved or received before (`booked_at`, `booked_by`, `approved_by`,
   `received_at` and the like), or that a shipment, goods receipt or credit note was made from, is refused. When
   Rackbeat's answer does not settle it, nothing is deleted.
+- When Rackbeat refuses input (HTTP 422), the error names the refused fields (`customer_id`, `lines.0.item_id`),
+  each with a short reason of our own ("is required", "names a record that does not exist"), so the AI can correct
+  the input. Rackbeat's own message is never shown.
 
 ## 0.1.0
 

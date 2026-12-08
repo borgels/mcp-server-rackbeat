@@ -232,16 +232,85 @@ export class RackbeatHttpError extends Error {
   readonly retryAfter?: string;
   /** The vendor's own id for the request, when a response header gives one as a UUID or hex id. */
   readonly requestId?: string;
+  /** For a 422: the fields Rackbeat refused, each with our own short reason (see fieldErrorsOf). */
+  readonly fields: readonly FieldError[];
 
-  constructor(input: { status: number; url: string; retryAfter?: string; requestId?: string }) {
-    super(httpErrorMessage(input.status, input.retryAfter));
+  constructor(input: { status: number; url: string; retryAfter?: string; requestId?: string; fields?: readonly FieldError[] }) {
+    super(httpErrorMessage(input.status, input.retryAfter, input.fields));
     this.name = 'RackbeatHttpError';
     this.status = input.status;
     this.url = describeUrl(input.url);
     const retryMs = parseRetryAfterMs(input.retryAfter);
     this.retryAfter = retryMs === undefined ? undefined : String(Math.ceil(retryMs / 1000));
     this.requestId = vendorRequestId(input.requestId);
+    this.fields = input.fields ?? [];
   }
+}
+
+/** One field Rackbeat refused: its name as Rackbeat gives it (`lines.0.item_id`) and our own short reason. */
+export interface FieldError {
+  field: string;
+  reason: string;
+}
+
+/** The most fields named in one error. */
+const MAX_FIELD_ERRORS = 10;
+
+/**
+ * A field name as Rackbeat's validation gives it: letters, digits and underscores, parts joined by dots
+ * (`lines.0.variations.0.option_id`). Anything else is not shown: the key is the vendor's text.
+ */
+const FIELD_NAME_FORM = /^[A-Za-z_][A-Za-z0-9_]{0,63}(?:\.[A-Za-z0-9_]{1,64}){0,7}$/;
+
+/**
+ * Our own short reasons, chosen from the kind of the vendor's message. The message itself is never shown: it can
+ * quote the input (an e-mail address, a name). The first that fits is used.
+ */
+const FIELD_REASONS: ReadonlyArray<[RegExp, string]> = [
+  [/\b(required|needed|must be present|missing|cannot be empty|must not be empty)\b/i, 'is required'],
+  [/\b(selected|does not exist|doesn't exist|not found|unknown|no such)\b/i, 'names a record that does not exist'],
+  [/\b(already been taken|already exists|already in use|unique|duplicate)\b/i, 'is already in use'],
+  [/\b(stock|inventory|available quantity)\b/i, 'is more than there is in stock'],
+  [/\b(booked|locked|cancell?ed|archived|cannot be (changed|edited|updated|deleted)|not allowed|is not editable)\b/i, "cannot be changed in the record's current state"],
+  [/\b(must be a number|numeric|must be an integer|decimal)\b/i, 'must be a number'],
+  [/\b(true or false|boolean)\b/i, 'must be true or false'],
+  [/\b(date|time)\b/i, 'must be a valid date (YYYY-MM-DD)'],
+  [/\b(may not be greater than|must not be greater than|greater than|max(imum)?|too long|not exceed|at most)\b/i, 'is too long or too large'],
+  [/\b(at least|min(imum)?|too short|must be greater)\b/i, 'is too short or too small'],
+  [/\b(e-?mail|format|must be a valid|must be a string|must be an array)\b/i, 'has the wrong form'],
+  [/\b(invalid|not valid)\b/i, 'is not valid'],
+];
+
+function reasonOf(messages: unknown): string {
+  const texts = (Array.isArray(messages) ? messages : [messages]).filter((m): m is string => typeof m === 'string');
+  for (const text of texts) {
+    for (const [pattern, reason] of FIELD_REASONS) if (pattern.test(text)) return reason;
+  }
+  return 'was not accepted';
+}
+
+/**
+ * The fields of a 422 answer (`{ "errors": { "customer_id": ["The selected Customer is invalid."] } }`), each with
+ * our own reason. A general message (`errors.message`) is named `general`. Field names not in the form of a field
+ * name are left out, and the vendor's messages are never passed on, so nothing but field names leaves the answer.
+ */
+export function fieldErrorsOf(body: unknown): FieldError[] {
+  const errors =
+    body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>).errors : undefined;
+  if (!errors || typeof errors !== 'object' || Array.isArray(errors)) return [];
+  const out: FieldError[] = [];
+  for (const [key, messages] of Object.entries(errors as Record<string, unknown>)) {
+    if (out.length >= MAX_FIELD_ERRORS) break;
+    const field = key === 'message' ? 'general' : key;
+    if (!FIELD_NAME_FORM.test(field)) continue;
+    out.push({ field, reason: reasonOf(messages) });
+  }
+  return out;
+}
+
+/** The fields as one sentence: "customer_id names a record that does not exist; lines.0.quantity is required." */
+export function describeFieldErrors(fields: readonly FieldError[]): string {
+  return `Rackbeat refused these fields: ${fields.map(({ field, reason }) => `${field} ${reason}`).join('; ')}. Correct them and try again. Nothing was changed.`;
 }
 
 /**
@@ -325,12 +394,12 @@ export function failureMetadata(error: unknown): FailureMetadata | undefined {
   return requestId === undefined ? { httpStatus: status } : { httpStatus: status, requestId };
 }
 
-/** The whole text of an HTTP error: status, our hint, and a parsed Retry-After in seconds. */
-export function httpErrorMessage(status: number, retryAfter?: string): string {
+/** The whole text of an HTTP error: status, the refused fields or our hint, and a parsed Retry-After in seconds. */
+export function httpErrorMessage(status: number, retryAfter?: string, fields: readonly FieldError[] = []): string {
   const retryMs = parseRetryAfterMs(retryAfter);
   return [
     `Rackbeat API request failed with HTTP ${status}`,
-    Object.hasOwn(STATUS_HINTS, status) ? STATUS_HINTS[status] : undefined,
+    fields.length > 0 ? describeFieldErrors(fields) : Object.hasOwn(STATUS_HINTS, status) ? STATUS_HINTS[status] : undefined,
     retryMs === undefined ? undefined : `retry-after=${Math.ceil(retryMs / 1000)}s`,
   ]
     .filter(Boolean)

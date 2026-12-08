@@ -254,7 +254,46 @@ describe('stock', () => {
     const result = await gw.callTool('add_note', { kind: 'order', number: 1, note: 'Call before delivery' });
     expect(result.isError).toBe(true);
     expect(texts(result).join(' ')).toContain('Nothing was changed');
+    expect(texts(result).join(' ')).toContain('note is required');
     expect(texts(result).join(' ')).not.toContain('note field');
+  });
+
+  it('names the fields Rackbeat refused, with a short reason of our own and nothing of the input', async () => {
+    const { gw } = gateway({
+      [`POST ${BASE}/orders/drafts`]: {
+        status: 422,
+        body: {
+          errors: {
+            customer_id: ['The selected Customer is invalid.'],
+            'lines.0.item_id': ['Product needed'],
+            'lines.1.quantity': ['The lines.1.quantity must be a number.'],
+            'delivery_address.email': ['The address jens@kunde.test is not a valid e-mail address.'],
+            other_reference: ['Something new about Mette Hansen'],
+            'bad key <b>': ['The selected value is invalid.'],
+            message: 'Not enough stock of item 1001 for Mette Hansen',
+          },
+        },
+      },
+    });
+    const result = await gw.callTool('create_order', { customer_id: 1, lines: [{ item_id: '1', quantity: 1 }] });
+    expect(result.isError).toBe(true);
+    const text = texts(result).join(' ');
+    expect(text).toContain('customer_id names a record that does not exist');
+    expect(text).toContain('lines.0.item_id is required');
+    expect(text).toContain('lines.1.quantity must be a number');
+    expect(text).toContain('delivery_address.email has the wrong form');
+    expect(text).toContain('other_reference was not accepted');
+    expect(text).toContain('general is more than there is in stock');
+    expect(text).toContain('Nothing was changed');
+    for (const leaked of ['jens@', 'Mette', 'bad key', '<b>', '1001', 'Product needed']) expect(text).not.toContain(leaked);
+  });
+
+  it('falls back to our own hint when a 422 names no fields', async () => {
+    const { gw } = gateway({ [`POST ${BASE}/orders/drafts`]: { status: 422, raw: `${'x'.repeat(20_000)} Mette` } });
+    const result = await gw.callTool('create_order', { customer_id: 1, lines: [{ item_id: '1', quantity: 1 }] });
+    const text = texts(result).join(' ');
+    expect(text).toContain('Rackbeat refused the input');
+    expect(text).not.toContain('Mette');
   });
 });
 
