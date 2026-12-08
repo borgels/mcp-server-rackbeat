@@ -215,9 +215,79 @@ describe('documents', () => {
     expect(functions.create_customer_invoice).toEqual(['invoice.issue', 'ledger.post']);
     expect(functions.delete_product).toBeUndefined();
     expect(functions.create_credit_note).toEqual(['credit_note.issue']);
-    expect(functions.book_supplier_invoice).toEqual(['ledger.post']);
+    expect(functions.book_supplier_invoice).toEqual(['ledger.post', 'credit_note.issue']);
+    expect(functions.create_supplier_credit_note).toEqual(['credit_note.issue']);
+    expect(functions.check_supplier_invoice).toEqual([]);
     expect(functions.create_supplier).toEqual(['supplier.create']);
     expect(functions.create_order).toEqual([]);
+  });
+});
+
+describe('supplier invoices', () => {
+  const lines = (key: string, rows: unknown[]) => ({ status: 206, body: { [key]: rows, total: rows.length, pages: 1, page: 1, limit: 250 } });
+  const item = (number: string) => ({ number, name: `Vare ${number}` });
+
+  it('checks an invoice against its purchase order, item by item', async () => {
+    const { gw } = gateway({
+      [`GET ${BASE}/supplier-invoices/8001`]: { body: { supplier_invoice: { number: 8001, invoice_number: 'F-2207', purchase_order_id: 9001, currency: 'DKK', is_booked: false } } },
+      [`GET ${BASE}/supplier-invoices/8001/lines`]: lines('supplier_invoice_lines', [
+        { id: 1, item: item('A'), name: 'Vare A', quantity: 10, line_price: 100, discount_percentage: 0 },
+        { id: 2, item: item('B'), name: 'Vare B', quantity: 5, line_price: 60, discount_percentage: 0 },
+        { id: 3, item: item('C'), name: 'Vare C', quantity: 2, line_price: 10, discount_percentage: 0 },
+        { id: 4, item: item('D'), name: 'Vare D', quantity: 8, line_price: 50, discount_percentage: 10 },
+      ]),
+      [`GET ${BASE}/purchase-orders/9001/lines`]: lines('purchase_order_lines', [
+        { id: 11, item: item('A'), name: 'Vare A', quantity: 10, quantity_received: 10, line_price: 100, discount_percentage: 0 },
+        { id: 12, item: item('B'), name: 'Vare B', quantity: 4, quantity_received: 3, line_price: 50, discount_percentage: 0 },
+        { id: 13, item: item('D'), name: 'Vare D', quantity: 8, quantity_received: 8, line_price: 45, discount_percentage: 0 },
+        { id: 14, item: item('E'), name: 'Vare E', quantity: 1, quantity_received: 0, line_price: 5, discount_percentage: 0 },
+      ]),
+    });
+    const result = await gw.callTool('check_supplier_invoice', { number: 8001 });
+    expect(result.isError).toBeUndefined();
+    const check = result.structuredContent as { matches: boolean; lines: Array<{ item: string; issues: string[]; invoicePrice: string | null; orderPrice: string | null; invoiced: number }> };
+    expect(check).toMatchObject({ invoice: '8001', supplierInvoiceNumber: 'F-2207', purchaseOrder: '9001', currency: 'DKK', booked: false, matches: false, complete: true });
+    const byItem = Object.fromEntries(check.lines.map(line => [line.item, line]));
+    expect(byItem.A?.issues).toEqual([]);
+    expect(byItem.B?.issues).toEqual(['invoiced_more_than_ordered', 'invoiced_more_than_received', 'price_differs']);
+    expect(byItem.C?.issues).toEqual(['not_on_purchase_order']);
+    // 50 less 10 % is 45: the same net price.
+    expect(byItem.D).toMatchObject({ issues: [], invoicePrice: '45.00', orderPrice: '45.00' });
+    expect(byItem.E).toMatchObject({ invoiced: 0, issues: [] });
+  });
+
+  it('says there is nothing to check against when the invoice has no purchase order', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/supplier-invoices/8002`]: { body: { supplier_invoice: { number: 8002, purchase_order_id: null, is_booked: false } } },
+      [`GET ${BASE}/supplier-invoices/8002/lines`]: lines('supplier_invoice_lines', [{ id: 1, item: item('A'), quantity: 1, line_price: 1 }]),
+    });
+    const result = await gw.callTool('check_supplier_invoice', { number: 8002 });
+    expect(result.structuredContent).toMatchObject({ purchaseOrder: null, matches: null, lines: [{ item: 'A', issues: [] }] });
+    expect(calls(fetchImpl).map(c => c.url.pathname)).toEqual(['/api/supplier-invoices/8002', '/api/supplier-invoices/8002/lines']);
+  });
+
+  it('changes and deletes only a supplier invoice that is not booked, and credits a booked one', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/supplier-invoices/8003`]: { body: { supplier_invoice: { number: 8003, is_booked: false, is_received: false } } },
+      [`PUT ${BASE}/supplier-invoices/8003`]: { body: { supplier_invoice: { number: 8003 } } },
+      [`DELETE ${BASE}/supplier-invoices/8003`]: { body: {} },
+      [`GET ${BASE}/supplier-invoices/8004`]: { body: { supplier_invoice: { number: 8004, is_booked: true } } },
+      [`GET ${BASE}/supplier-invoices/8005`]: { body: { supplier_invoice: { number: 8005, is_booked: false, booked_by: 'Lars' } } },
+      [`POST ${BASE}/supplier-invoices/8004/create-creditnote`]: { status: 201, body: { supplier_invoice: { number: 8006, is_creditnote: true } } },
+    });
+    expect((await gw.callTool('update_supplier_invoice', { number: 8003, invoice_number: 'F-2208' })).isError).toBeUndefined();
+    expect((await gw.callTool('delete_supplier_invoice', { number: 8003 })).isError).toBeUndefined();
+    for (const [tool, number] of [['update_supplier_invoice', 8004], ['delete_supplier_invoice', 8004], ['delete_supplier_invoice', 8005]] as const) {
+      const result = await gw.callTool(tool, { number, ...(tool === 'update_supplier_invoice' ? { note: 'x' } : {}) });
+      expect(result.isError, `${tool} ${number}`).toBe(true);
+      expect(texts(result).join(' ')).toContain('Nothing was changed');
+    }
+    expect((await gw.callTool('create_supplier_credit_note', { number: 8004 })).isError).toBeUndefined();
+    expect(calls(fetchImpl).filter(c => c.method !== 'GET').map(c => `${c.method} ${c.url.pathname}`)).toEqual([
+      'PUT /api/supplier-invoices/8003',
+      'DELETE /api/supplier-invoices/8003',
+      'POST /api/supplier-invoices/8004/create-creditnote',
+    ]);
   });
 });
 

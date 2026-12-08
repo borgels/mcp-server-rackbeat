@@ -5,6 +5,13 @@ import type { ToolDefinition } from './define.js';
 import { createDocumentTool } from './documents.js';
 import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
 import { RECEIPT_LINE_TOOL } from './lines.js';
+import { READ_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
+import { NotSentError } from '../rackbeat/checks.js';
+import type { UpstreamClient } from '../rackbeat/client.js';
+import { checkSupplierInvoice, invoiceCheckShape } from '../rackbeat/invoice-check.js';
+import { fillPath, unwrap } from '../rackbeat/resources.js';
+import { nestedFailuresAsStatus } from '../errors.js';
+import { defineTool } from './define.js';
 
 function partial<T extends z.ZodRawShape>(shape: T): { [K in keyof T]: z.ZodOptional<T[K]> } {
   return Object.fromEntries(Object.entries(shape).map(([key, schema]) => [key, (schema as z.ZodType).optional()])) as never;
@@ -40,6 +47,24 @@ const PURCHASE_DRAFT: DraftCheck = {
 // A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
 // orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
 // create a supplier name theirs.
+const SUPPLIER_INVOICE_DRAFT: DraftCheck = {
+  path: '/supplier-invoices/{number}',
+  key: 'supplier_invoice',
+  what: 'supplier invoice',
+  instead: 'Make a credit note with create_supplier_credit_note instead.',
+};
+
+/** Refuses to change a supplier invoice that is booked: it is in the accounts. When Rackbeat does not say, nothing is changed. */
+async function requireUnbookedSupplierInvoice(client: UpstreamClient, input: Record<string, unknown>): Promise<void> {
+  const invoice = unwrap(nestedFailuresAsStatus(await client.get(fillPath('/supplier-invoices/{number}', input))), 'supplier_invoice');
+  if (typeof invoice.is_booked !== 'boolean') {
+    throw new NotSentError('Rackbeat did not say whether the supplier invoice is booked, so it was not changed. Nothing was changed.');
+  }
+  if (invoice.is_booked) {
+    throw new NotSentError('The supplier invoice is booked, so it is not changed. Make a credit note with create_supplier_credit_note instead. Nothing was changed.');
+  }
+}
+
 export const PURCHASING_TOOLS: ToolDefinition[] = [
   listTool({
     name: 'list_purchase_orders',
@@ -162,13 +187,69 @@ export const PURCHASING_TOOLS: ToolDefinition[] = [
     functions: [],
   }),
   changeTool({
+    name: 'update_supplier_invoice',
+    title: 'Update Supplier Invoice',
+    description: 'Change a supplier invoice that is not booked: invoice number, date, references, note, lines. Only the fields given are changed; lines, when given, replace all lines.',
+    method: 'PUT',
+    path: '/supplier-invoices/{number}',
+    summary: 'Updated supplier invoice.',
+    segments: { number: 'Supplier invoice number.' },
+    body: partial(supplierInvoiceBody),
+    extraUpstream: [{ access: 'read', method: 'GET', path: '/supplier-invoices/{number}' }],
+    before: requireUnbookedSupplierInvoice,
+    // Changing a draft invoice posts nothing; booking it does (book_supplier_invoice).
+    functions: [],
+  }),
+  changeTool({
+    name: 'delete_supplier_invoice',
+    title: 'Delete Supplier Invoice',
+    description: 'Delete a supplier invoice that is still a draft and has never been booked. A booked invoice is not deleted: make a credit note instead.',
+    method: 'DELETE',
+    path: '/supplier-invoices/{number}',
+    summary: 'Deleted supplier invoice.',
+    segments: { number: 'Supplier invoice number.' },
+    destructive: true,
+    extraUpstream: draftReads(SUPPLIER_INVOICE_DRAFT),
+    before: requireDraft(SUPPLIER_INVOICE_DRAFT),
+    functions: [],
+  }),
+  changeTool({
+    name: 'create_supplier_credit_note',
+    title: 'Create Supplier Credit Note',
+    description: "Create a credit note for a booked supplier invoice, as a draft to check, change and book with book_supplier_invoice. For goods returned or a price the supplier has credited.",
+    method: 'POST',
+    path: '/supplier-invoices/{number}/create-creditnote',
+    summary: 'Created supplier credit note.',
+    segments: { number: 'Supplier invoice number.' },
+    functions: ['credit_note.issue'],
+  }),
+  defineTool({
+    name: 'rackbeat_check_supplier_invoice',
+    title: 'Check Supplier Invoice (Rackbeat)',
+    description:
+      'Invoice control: compare a supplier invoice with its purchase order, item by item: quantity invoiced against ordered and received, and the net unit price against the purchase order. Each line says what does not match (not on the purchase order, more than ordered, more than received, another price). Run it before book_supplier_invoice.',
+    inputShape: { number: numberSchema.describe('Supplier invoice number.') },
+    outputShape: invoiceCheckShape,
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Checked supplier invoice.',
+    upstream: [
+      { access: 'read', method: 'GET', path: '/supplier-invoices/{number}' },
+      { access: 'read', method: 'GET', path: '/supplier-invoices/{number}/lines' },
+      { access: 'read', method: 'GET', path: '/purchase-orders/{number}/lines' },
+    ],
+    functions: [],
+    handler: async (client: UpstreamClient, input: { number: string }) => checkSupplierInvoice(client, input),
+  }),
+  changeTool({
     name: 'book_supplier_invoice',
     title: 'Book Supplier Invoice',
-    description: 'Book a draft supplier invoice: it updates cost prices and goes on to the accounting system Rackbeat is connected to. It does not pay it.',
+    description: 'Book a draft supplier invoice or credit note: it updates cost prices and goes on to the accounting system Rackbeat is connected to. It does not pay it. Check it first with check_supplier_invoice.',
     method: 'POST',
     path: '/supplier-invoices/{number}/book',
     summary: 'Booked supplier invoice.',
     segments: { number: 'Supplier invoice number.' },
-    functions: ['ledger.post'],
+    // Books invoices and credit notes alike, and passes them on to the accounting system.
+    functions: ['ledger.post', 'credit_note.issue'],
   }),
 ];
