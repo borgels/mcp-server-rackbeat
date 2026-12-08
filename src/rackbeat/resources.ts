@@ -1,18 +1,21 @@
 import { z } from 'zod/v4';
 import { nestedFailuresAsStatus } from '../errors.js';
-import { encodePathParam } from '../path-params.js';
+import { encodeNumberSegment } from '../path-params.js';
 import type { QueryValue, UpstreamClient } from './client.js';
 
 /**
  * Calls to the Rackbeat API. Thin: build the path and query from validated input, call the client and return
- * Rackbeat's answer as it came. Every caller-supplied path segment goes through encodePathParam.
+ * Rackbeat's answer as it came. Every caller-supplied path segment goes through encodeNumberSegment (encoded twice).
  *
  * Rackbeat's conventions (developer.rackbeat.com, read 08.12.2026): lists answer 206 with `total`, `pages`, `limit`
  * and `page` next to the records; `page` and `limit` page through them (20 by default); `fields` picks the fields to
  * return; `search` is a free-text filter. Records are named by their number.
  */
 
-/** A record's number as Rackbeat shows it (an order, a product, a customer). Numbers are often digits, not always. */
+/**
+ * A record's number as Rackbeat shows it (an order, a product, a customer). Numbers are often digits, not always: an
+ * item number can be `ABC/123+DEF`.
+ */
 export const numberSchema = z
   .union([
     z
@@ -20,8 +23,9 @@ export const numberSchema = z
       .trim()
       .min(1)
       .max(100)
-      // A number goes into a path: no slash, backslash, query, fragment, percent or control character, and not . or ..
-      .regex(/^(?!\.{1,2}$)[^/\\?#%\u0000-\u001f\u007f]+$/, 'Invalid number: no / \\ ? # % or control characters'),
+      // A number may hold / + ? or spaces (item numbers often do): it goes into a path encoded twice (fillPath). Only
+      // control characters, and . or .. alone, are refused.
+      .regex(/^(?!\.{1,2}$)[^\u0000-\u001f\u007f]+$/, 'Invalid number: no control characters, and not . or .. alone'),
     z.number().int().nonnegative(),
   ])
   .transform(value => String(value));
@@ -62,7 +66,7 @@ export function fillPath(template: string, input: Readonly<Record<string, unknow
     if (typeof value !== 'string' && typeof value !== 'number') {
       throw new Error(`Missing ${name}.`);
     }
-    return encodePathParam(String(value), name);
+    return encodeNumberSegment(String(value), name);
   });
 }
 
