@@ -291,6 +291,59 @@ describe('supplier invoices', () => {
   });
 });
 
+describe('document lines, prices and locations', () => {
+  const order = (flags: Record<string, unknown>) => ({ body: { order: { number: 5001, is_shipped: false, is_invoiced: false, is_cancelled: false, is_archived: false, ...flags } } });
+
+  it('changes and removes one line of an open order, and leaves a shipped or unclear one alone', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/orders/5001`]: order({}),
+      [`PUT ${BASE}/orders/5001/lines/7`]: { body: { order_line: { id: 7, quantity: 3 } } },
+      [`DELETE ${BASE}/orders/5001/lines/8`]: { body: {} },
+      [`GET ${BASE}/orders/5002`]: order({ number: 5002, is_shipped: true }),
+      [`GET ${BASE}/orders/5003`]: { body: { order: { number: 5003, is_shipped: false } } },
+    });
+    expect((await gw.callTool('update_order_line', { number: 5001, lineId: 7, quantity: 3, discount_percentage: 5 })).isError).toBeUndefined();
+    expect((await gw.callTool('remove_order_line', { number: 5001, lineId: 8 })).isError).toBeUndefined();
+    const shipped = await gw.callTool('remove_order_line', { number: 5002, lineId: 1 });
+    expect(texts(shipped).join(' ')).toContain('Ship or credit the difference instead');
+    const unclear = await gw.callTool('update_order_line', { number: 5003, lineId: 1, quantity: 1 });
+    expect(texts(unclear).join(' ')).toContain('Nothing was changed');
+    expect((await gw.callTool('update_order_line', { number: 5001, lineId: 7 })).isError).toBe(true);
+    const writes = calls(fetchImpl).filter(c => c.method !== 'GET');
+    expect(writes.map(c => `${c.method} ${c.url.pathname}`)).toEqual(['PUT /api/orders/5001/lines/7', 'DELETE /api/orders/5001/lines/8']);
+    expect(writes[0]?.body).toEqual({ quantity: 3, discount_percentage: 5 });
+  });
+
+  it('does not change a line of a booked customer invoice or a received purchase order', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/customer-invoices/6001`]: { body: { customer_invoice: { number: 6001, is_booked: true } } },
+      [`GET ${BASE}/purchase-orders/7001`]: { body: { purchase_order: { number: 7001, is_received: true, is_invoiced: false, is_cancelled: false } } },
+      [`GET ${BASE}/purchase-orders/7002`]: { body: { purchase_order: { number: 7002, is_received: false, is_invoiced: false, is_cancelled: false } } },
+      [`PUT ${BASE}/purchase-orders/7002/lines/3`]: { body: { purchase_order_line: { id: 3, quantity: 12 } } },
+    });
+    expect(texts(await gw.callTool('update_customer_invoice_line', { number: 6001, lineId: 1, line_price: 10 })).join(' ')).toContain('Make a credit note instead');
+    expect((await gw.callTool('remove_purchase_order_line', { number: 7001, lineId: 1 })).isError).toBe(true);
+    expect((await gw.callTool('update_purchase_order_line', { number: 7002, lineId: 3, quantity: 12 })).isError).toBeUndefined();
+    expect(calls(fetchImpl).filter(c => c.method !== 'GET').map(c => c.url.pathname)).toEqual(['/api/purchase-orders/7002/lines/3']);
+  });
+
+  it("sets a supplier's price and a customer group's price", async () => {
+    const { gw, fetchImpl } = gateway({
+      [`PUT ${BASE}/suppliers/1001/products/ABC%252F1`]: { body: { item: { number: 'ABC/1' } } },
+      [`PUT ${BASE}/customer-groups/3/lineables/ABC%252F1`]: { body: {} },
+    });
+    expect((await gw.callTool('set_supplier_price', { supplier: 1001, number: 'ABC/1', cost_price: 42.5, supplier_product_number: 'L-77' })).isError).toBeUndefined();
+    expect((await gw.callTool('set_customer_group_price', { group: 3, number: 'ABC/1', sales_price: 99 })).isError).toBeUndefined();
+    expect(calls(fetchImpl).map(c => c.body)).toEqual([{ cost_price: 42.5, number: 'L-77' }, { sales_price: 99 }]);
+  });
+
+  it('lists what is on several locations in one request', async () => {
+    const { gw, fetchImpl } = gateway({ [`GET ${BASE}/locations/get-stock-for-many`]: { body: { locations: [] } } });
+    expect((await gw.callTool('list_location_stock', { locations: [1001, 1002] })).isError).toBeUndefined();
+    expect(calls(fetchImpl)[0]?.url.searchParams.get('locations')).toBe('1001,1002');
+  });
+});
+
 describe('part deliveries', () => {
   it('receives part of a line on another location in batches, on a receipt that is not yet received', async () => {
     const { gw, fetchImpl } = gateway({

@@ -1,9 +1,9 @@
 import { z } from 'zod/v4';
-import { WRITE_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
+import { DESTRUCTIVE_TOOL_ANNOTATIONS, WRITE_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
 import { NotSentError } from '../rackbeat/checks.js';
 import type { UpstreamClient } from '../rackbeat/client.js';
 import { nestedFailuresAsStatus } from '../errors.js';
-import { defined, fillPath, numberSchema, unwrap } from '../rackbeat/resources.js';
+import { defined, documentLine, fillPath, numberSchema, unwrap } from '../rackbeat/resources.js';
 import { defineTool, type ToolDefinition } from './define.js';
 
 /**
@@ -36,31 +36,37 @@ interface LineToolSpec {
   documentPath: string;
   /** The key Rackbeat wraps the document in. */
   documentKey: string;
-  /** The flag that says the document is done (received, shipped). */
-  doneFlag: string;
+  /** The flags that say the document is done (received, shipped, booked); each must be false. */
+  doneFlags: string[];
   /** What the document is, for the refusal. */
   what: string;
-  /** PUT path of the line. */
+  /** Path of the line. */
   linePath: string;
+  /** PUT changes the line (default), DELETE removes it. */
+  method?: 'PUT' | 'DELETE';
   /** The key Rackbeat wraps the line in, in its answer. */
   lineKey: string;
   segments: Record<string, string>;
-  body: z.ZodRawShape;
+  body?: z.ZodRawShape;
+  /** What the refusal says to do instead. */
+  instead?: string;
 }
 
 /**
- * Refuses when the document is already marked received or shipped: its lines are then history. When Rackbeat does
- * not say, nothing is changed.
+ * Refuses when the document is done (received, shipped, invoiced, booked, cancelled): its lines are then history.
+ * When Rackbeat does not say, nothing is changed.
  */
 function requireOpen(spec: LineToolSpec) {
   return async (client: UpstreamClient, input: Record<string, unknown>): Promise<void> => {
     const document = unwrap(nestedFailuresAsStatus(await client.get(fillPath(spec.documentPath, input))), spec.documentKey);
-    const done = document[spec.doneFlag];
-    if (typeof done !== 'boolean') {
-      throw new NotSentError(`Rackbeat did not say whether the ${spec.what} is already marked, so the line was not changed. Nothing was changed.`);
-    }
-    if (done) {
-      throw new NotSentError(`The ${spec.what} is already marked, so its lines are no longer changed. Nothing was changed.`);
+    for (const flag of spec.doneFlags) {
+      const done = document[flag];
+      if (typeof done !== 'boolean') {
+        throw new NotSentError(`Rackbeat did not say whether the ${spec.what} is done (${flag}), so the line was not changed. Nothing was changed.`);
+      }
+      if (done) {
+        throw new NotSentError(`The ${spec.what} is done (${flag}), so its lines are no longer changed.${spec.instead ? ` ${spec.instead}` : ''} Nothing was changed.`);
+      }
     }
   };
 }
@@ -72,17 +78,21 @@ function lineTool(spec: LineToolSpec): ToolDefinition {
     name: `rackbeat_${spec.name}`,
     title: `${spec.title} (Rackbeat)`,
     description: spec.description,
-    inputShape: { ...segmentShape, ...spec.body },
-    annotations: WRITE_TOOL_ANNOTATIONS,
+    inputShape: { ...segmentShape, ...(spec.body ?? {}) },
+    annotations: spec.method === 'DELETE' ? DESTRUCTIVE_TOOL_ANNOTATIONS : WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
     summary: spec.summary,
     upstream: [
       { access: 'read', method: 'GET', path: spec.documentPath },
-      { access: 'write', method: 'PUT', path: spec.linePath },
+      { access: 'write', method: spec.method ?? 'PUT', path: spec.linePath },
     ],
-    // Receiving and picking are none of the business functions in src/functions.ts.
+    // Changing a line of a document that is not done is none of the business functions in src/functions.ts.
     functions: [],
     handler: async (client: UpstreamClient, input: Record<string, unknown>) => {
+      if (spec.method === 'DELETE') {
+        await requireOpen(spec)(client, input);
+        return nestedFailuresAsStatus((await client.delete(fillPath(spec.linePath, input))) ?? { ok: true });
+      }
       const fields = defined(Object.fromEntries(Object.entries(input).filter(([key]) => !segments.includes(key))));
       if (Object.keys(fields).length === 0) {
         throw new NotSentError('Give at least one thing to change on the line. Nothing was changed.');
@@ -112,7 +122,7 @@ export const RECEIPT_LINE_TOOL = lineTool({
   summary: 'Changed goods receipt line.',
   documentPath: '/purchase-orders/receipts/{number}',
   documentKey: 'purchase_order_receipt',
-  doneFlag: 'is_received',
+  doneFlags: ['is_received'],
   what: 'goods receipt',
   linePath: '/purchase-orders/receipts/{number}/lines/{lineId}',
   lineKey: 'purchase_order_receipt_line',
@@ -132,7 +142,7 @@ export const SHIPMENT_LINE_TOOL = lineTool({
   summary: 'Changed shipment line.',
   documentPath: '/orders/shipments/{id}',
   documentKey: 'order_shipment',
-  doneFlag: 'is_shipped',
+  doneFlags: ['is_shipped'],
   what: 'shipment',
   linePath: '/orders/shipments/{id}/lines/{lineId}',
   lineKey: 'order_shipment_line',
@@ -144,3 +154,63 @@ export const SHIPMENT_LINE_TOOL = lineTool({
     picked: z.boolean().optional().describe('Mark the line picked (true) or not picked (false).'),
   },
 });
+
+/** The fields of one document line that can be changed: those of a new line, each optional. */
+const lineChange = Object.fromEntries(
+  Object.entries(documentLine.shape).map(([key, schema]) => [key, (schema as z.ZodType).optional()]),
+) as z.ZodRawShape;
+
+interface DocumentLines {
+  /** Tool name part: order, purchase_order, customer_invoice. */
+  name: string;
+  title: string;
+  what: string;
+  documentPath: string;
+  documentKey: string;
+  lineKey: string;
+  doneFlags: string[];
+  getTool: string;
+  instead: string;
+}
+
+const DOCUMENTS: DocumentLines[] = [
+  { name: 'order', title: 'Order', what: 'order', documentPath: '/orders/{number}', documentKey: 'order', lineKey: 'order_line', doneFlags: ['is_shipped', 'is_invoiced', 'is_cancelled', 'is_archived'], getTool: 'get_order', instead: 'Ship or credit the difference instead.' },
+  { name: 'purchase_order', title: 'Purchase Order', what: 'purchase order', documentPath: '/purchase-orders/{number}', documentKey: 'purchase_order', lineKey: 'purchase_order_line', doneFlags: ['is_received', 'is_invoiced', 'is_cancelled'], getTool: 'get_purchase_order', instead: 'Make a new purchase order for the difference instead.' },
+  { name: 'customer_invoice', title: 'Customer Invoice', what: 'customer invoice', documentPath: '/customer-invoices/{number}', documentKey: 'customer_invoice', lineKey: 'customer_invoice_line', doneFlags: ['is_booked'], getTool: 'get_customer_invoice', instead: 'Make a credit note instead.' },
+];
+
+const linePathOf = (document: DocumentLines) => `${document.documentPath}/lines/{lineId}`;
+
+/** Change or remove one line of an order, purchase order or customer invoice that is not done, without resending all lines. */
+export const DOCUMENT_LINE_TOOLS: ToolDefinition[] = DOCUMENTS.flatMap(document => [
+  lineTool({
+    name: `update_${document.name}_line`,
+    title: `Change ${document.title} Line`,
+    description: `Change one line of a ${document.what}: quantity, price, discount, text, location, unit. Only the fields given are changed; the other lines stay. Line ids are in ${document.getTool}. Not when the ${document.what} is ${document.doneFlags.map(flag => flag.replace(/^is_/, '')).join(', ')}.`,
+    summary: `Changed ${document.what} line.`,
+    documentPath: document.documentPath,
+    documentKey: document.documentKey,
+    doneFlags: document.doneFlags,
+    what: document.what,
+    linePath: linePathOf(document),
+    lineKey: document.lineKey,
+    segments: { number: `${document.title} number.`, lineId: `Id of the line on the ${document.what}.` },
+    body: lineChange,
+    instead: document.instead,
+  }),
+  lineTool({
+    name: `remove_${document.name}_line`,
+    title: `Remove ${document.title} Line`,
+    description: `Remove one line from a ${document.what}; the other lines stay. Line ids are in ${document.getTool}. Not when the ${document.what} is ${document.doneFlags.map(flag => flag.replace(/^is_/, '')).join(', ')}.`,
+    summary: `Removed ${document.what} line.`,
+    documentPath: document.documentPath,
+    documentKey: document.documentKey,
+    doneFlags: document.doneFlags,
+    what: document.what,
+    linePath: linePathOf(document),
+    lineKey: document.lineKey,
+    segments: { number: `${document.title} number.`, lineId: `Id of the line on the ${document.what}.` },
+    method: 'DELETE',
+    instead: document.instead,
+  }),
+]);

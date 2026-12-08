@@ -211,6 +211,9 @@ const SAMPLE_OVERRIDES: Record<string, GatewayJsonObject> = {
   // A line change must change something.
   update_receipt_line: { number: '1', lineId: '1', quantity: 2 },
   update_shipment_line: { id: '1', lineId: '1', quantity: 2 },
+  update_order_line: { number: '1', lineId: '1', quantity: 2 },
+  update_purchase_order_line: { number: '1', lineId: '1', quantity: 2 },
+  update_customer_invoice_line: { number: '1', lineId: '1', quantity: 2 },
 };
 
 function sampleInput(entry: (typeof rackbeatToolCatalog)[number]): GatewayJsonObject {
@@ -269,7 +272,7 @@ describe('tool catalog', () => {
     // cleared between tools.
     // A record that is still a draft, for the tools that check that before they delete, and a document that is not
     // yet marked, for the line tools.
-    const fetchImpl = vi.fn(async () => Response.json({ ok: true, is_booked: false, is_sent: false, is_received: false, is_shipped: false, total: 0 }));
+    const fetchImpl = vi.fn(async () => Response.json({ ok: true, is_booked: false, is_sent: false, is_received: false, is_shipped: false, is_invoiced: false, is_cancelled: false, is_archived: false, total: 0 }));
     const gw = createRackbeatGateway({ apiKey: KEY_A, baseUrl: BASE, fetchImpl: fetchImpl as unknown as typeof fetch });
     for (const entry of rackbeatToolCatalog) {
       const input = sampleInput(entry);

@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
-import { WRITE_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
+import { READ_TOOL_ANNOTATIONS, WRITE_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
+import { nestedFailuresAsStatus } from '../errors.js';
 import { batchItems, batchOutputShape } from '../batch.js';
 import { adjustmentRow, createStockAdjustments, type AdjustmentRow } from '../rackbeat/batches.js';
 import type { UpstreamClient } from '../rackbeat/client.js';
@@ -40,6 +41,19 @@ const inventoryFilters = {
 // orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
 // create a supplier name theirs.
 export const INVENTORY_TOOLS: ToolDefinition[] = [
+  defineTool({
+    name: 'rackbeat_list_location_stock',
+    title: 'List Stock on Locations (Rackbeat)',
+    description: 'What is on one or more locations (warehouse, shelf, bin): the items and their stock on each. For a count list or to see what a shelf holds.',
+    inputShape: { locations: z.array(numberSchema).min(1).max(50).describe('Location numbers (see list_settings for locations).') },
+    annotations: READ_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Listed stock on locations.',
+    upstream: [{ access: 'read', method: 'GET', path: '/locations/get-stock-for-many' }],
+    functions: [],
+    handler: async (client: UpstreamClient, input: { locations: string[] }) =>
+      nestedFailuresAsStatus(await client.get('/locations/get-stock-for-many', { locations: input.locations.join(',') })),
+  }),
   listTool({ name: 'list_inventory_transactions', title: 'List Inventory Transactions', description: 'Every stock movement (in and out, with unit price), newest first.', path: '/inventory/transactions', summary: 'Listed inventory transactions.' }),
   listTool({ name: 'list_stock_adjustments', title: 'List Stock Adjustments', description: 'Stock adjustments (regulations) with reason, item, location and quantity.', path: '/inventory-adjustments', summary: 'Listed stock adjustments.', filters: { ...inventoryFilters, category: filters.number('regulation_type', 'Adjustment category number.') } }),
   defineTool({

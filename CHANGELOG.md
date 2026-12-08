@@ -23,6 +23,10 @@
 - Supplier invoices: `update_supplier_invoice` (not when booked), `delete_supplier_invoice` (only a draft that was
   never booked), `create_supplier_credit_note`, and `check_supplier_invoice`, invoice control against the purchase
   order item by item. `book_supplier_invoice` is also labelled `credit_note.issue`, since it books credit notes.
+- Change or remove one line of an order, purchase order or customer invoice (`update_*_line`, `remove_*_line`),
+  refused when the document is done (shipped, received, invoiced, booked, cancelled) or Rackbeat does not say.
+- `set_supplier_price` and `set_customer_group_price`.
+- `list_location_stock`: what is on one or more locations.
 
 ## 0.1.0
 

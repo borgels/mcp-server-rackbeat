@@ -84,6 +84,17 @@ export const PARTNER_TOOLS: ToolDefinition[] = [
   getTool({ name: 'get_customer', title: 'Get Customer', description: 'One customer with addresses, e-mails, terms and group.', path: '/customers/{number}', summary: 'Fetched customer.', segments: { number: 'Customer number.' } }),
   listTool({ name: 'list_customer_contacts', title: 'List Customer Contacts', description: 'The contact persons of one customer.', path: '/customers/{number}/contacts', summary: 'Listed customer contacts.', segments: { number: 'Customer number.' } }),
   listTool({ name: 'list_customer_prices', title: 'List Customer Prices', description: 'Special prices and discounts one customer has on items.', path: '/customers/{number}/lineables', summary: 'Listed customer prices.', segments: { number: 'Customer number.' } }),
+  changeTool({
+    name: 'set_customer_group_price',
+    title: 'Set Customer Group Price',
+    description: 'Set the special sales price one customer group has on one item (product or bill of materials). Customers in the group get it on new orders, offers and invoices.',
+    method: 'PUT',
+    path: '/customer-groups/{group}/lineables/{number}',
+    summary: 'Set customer group price.',
+    segments: { group: 'Customer group number.', number: 'Item number.' },
+    body: { sales_price: z.number().finite().nonnegative().lte(1e12).describe('Unit sales price excluding VAT.') },
+    functions: [],
+  }),
   changeTool({ name: 'create_customer', title: 'Create Customer', description: 'Create a customer.', method: 'POST', path: '/customers', summary: 'Created customer.', body: { number: z.number().int().positive().optional().describe('Customer number. Default: the next free one.'), ...customerFields }, functions: [] }),
   changeTool({ name: 'update_customer', title: 'Update Customer', description: 'Change a customer: address, e-mails, terms, group, barred. Only the fields given are changed.', method: 'PUT', path: '/customers/{number}', summary: 'Updated customer.', segments: { number: 'Customer number.' }, body: partial(customerFields), functions: [] }),
   changeTool({
@@ -107,6 +118,25 @@ export const PARTNER_TOOLS: ToolDefinition[] = [
   listTool({ name: 'list_suppliers', title: 'List Suppliers', description: 'List or search suppliers.', path: '/suppliers', summary: 'Listed suppliers.', filters: partyFilters }),
   getTool({ name: 'get_supplier', title: 'Get Supplier', description: 'One supplier with address, terms, group and expected delivery time.', path: '/suppliers/{number}', summary: 'Fetched supplier.', segments: { number: 'Supplier number.' } }),
   listTool({ name: 'list_supplier_products', title: 'List Supplier Products', description: "The products one supplier delivers, with the supplier's prices, product numbers and minimum orders.", path: '/suppliers/{number}/products', summary: 'Listed supplier products.', segments: { number: 'Supplier number.' } }),
+  changeTool({
+    name: 'set_supplier_price',
+    title: 'Set Supplier Price',
+    description: "Set what one supplier charges for one product: the supplier's price, discount, minimum order and their product number, or switch the product off for that supplier. Only the fields given are changed.",
+    method: 'PUT',
+    path: '/suppliers/{supplier}/products/{number}',
+    summary: 'Set supplier price.',
+    segments: { supplier: 'Supplier number.', number: 'Product number.' },
+    body: {
+      cost_price: z.number().finite().nonnegative().lte(1e12).optional().describe("The supplier's unit price, in the supplier's currency."),
+      discount_percentage: z.number().min(0).max(100).optional().describe('Discount in percent from this supplier.'),
+      min_order: z.number().finite().nonnegative().lte(1e12).optional().describe('Minimum quantity to order from this supplier.'),
+      supplier_product_number: z.string().trim().min(1).max(100).optional().describe("The supplier's own number for the product."),
+      enabled: z.boolean().optional().describe('false: the supplier no longer delivers the product.'),
+    },
+    toBody: ({ supplier_product_number, ...fields }) => ({ ...fields, ...(supplier_product_number !== undefined ? { number: supplier_product_number } : {}) }),
+    // A purchase price is not a payment; no business function in src/functions.ts.
+    functions: [],
+  }),
   getTool({ name: 'get_supplier_delivery_time', title: 'Get Supplier Delivery Time', description: 'Average delivery time of one supplier, from the goods received.', path: '/suppliers/{number}/avg-delivery-time', summary: 'Fetched delivery time.', segments: { number: 'Supplier number.' } }),
   changeTool({
     name: 'create_supplier',
