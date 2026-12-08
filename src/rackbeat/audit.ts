@@ -148,8 +148,52 @@ const FREE_TEXT_FIELDS = ['search', 'name', 'company_name', 'note', 'reason'] as
 /** Write payload objects: only their field names are logged. */
 const PAYLOAD_FIELDS = ['delivery_address', 'physical'] as const;
 
-/** Build the audit `target` for a tool input. Values not listed above are not logged. */
-export function auditTarget(input: unknown): Record<string, unknown> | undefined {
+/** New prices and stock limits, logged as numbers so a price change can be followed: a number is not personal data. */
+const PRICE_FIELDS = ['sales_price', 'recommended_cost_price', 'cost_price', 'purchase_price', 'line_price', 'min_stock', 'min_order'] as const;
+
+/**
+ * Fields that set where documents are e-mailed (a customer's invoice, order or offer address, a contact's address and
+ * copies, an address on a document). Only that one was changed is logged (`mailChanged: true`), never the address.
+ */
+const MAIL_FIELDS = ['invoice_email', 'order_email', 'offer_email', 'email', 'contact_email', 'cc_invoice', 'cc_order', 'cc_offer'] as const;
+
+/** Discount fields: the largest discount in percent is logged, so a large discount stands out. */
+const DISCOUNT_FIELDS = ['discount_percentage', 'general_discount', 'general_discount_percentage'] as const;
+
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+/** The largest discount in percent in the input: on the input itself and on its lines. */
+function largestDiscount(value: Record<string, unknown>): number | undefined {
+  const rows = [value, ...(Array.isArray(value.lines) ? (value.lines as unknown[]) : [])];
+  const discounts = rows.flatMap(row =>
+    row && typeof row === 'object' ? DISCOUNT_FIELDS.map(field => (row as Record<string, unknown>)[field]).filter(finite) : [],
+  );
+  return discounts.length > 0 ? Math.max(...discounts) : undefined;
+}
+
+/** Whether the input sets an e-mail address or copy that documents go to. */
+function changesMail(value: Record<string, unknown>): boolean {
+  const sets = (row: unknown) => !!row && typeof row === 'object' && MAIL_FIELDS.some(field => (row as Record<string, unknown>)[field] !== undefined);
+  return sets(value) || sets(value.delivery_address) || sets(value.address);
+}
+
+/** The new prices of the rows of a batch (set_product_prices), each with its number; rows without a price are left out. */
+function rowPrices(items: unknown): Array<Record<string, unknown>> | undefined {
+  if (!Array.isArray(items)) return undefined;
+  const rows = items.flatMap(row => {
+    if (!row || typeof row !== 'object') return [];
+    const value = row as Record<string, unknown>;
+    const prices = Object.fromEntries(PRICE_FIELDS.filter(field => finite(value[field])).map(field => [field, value[field]]));
+    return Object.keys(prices).length > 0 ? [{ ...(value.number !== undefined ? { number: value.number } : {}), ...prices }] : [];
+  });
+  return rows.length > 0 ? rows : undefined;
+}
+
+/**
+ * Build the audit `target` for a tool input. Values not listed above are not logged. For a write (`write: true`) the
+ * new prices, the largest discount and whether an e-mail address documents go to was changed are logged too.
+ */
+export function auditTarget(input: unknown, options: { write?: boolean } = {}): Record<string, unknown> | undefined {
   if (!input || typeof input !== 'object') {
     return undefined;
   }
@@ -173,6 +217,25 @@ export function auditTarget(input: unknown): Record<string, unknown> | undefined
     const payload = value[field];
     if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
       target[`${field}Fields`] = Object.keys(payload).sort();
+    }
+  }
+
+  if (options.write) {
+    for (const field of PRICE_FIELDS) {
+      if (finite(value[field])) {
+        target[field] = value[field];
+      }
+    }
+    const prices = rowPrices(value.items);
+    if (prices) {
+      target.itemPrices = prices;
+    }
+    const discount = largestDiscount(value);
+    if (discount !== undefined) {
+      target.largestDiscountPercentage = discount;
+    }
+    if (changesMail(value)) {
+      target.mailChanged = true;
     }
   }
 

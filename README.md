@@ -146,7 +146,9 @@ The server uses an API key made by an administrator of the Rackbeat account unde
 
 - **Nothing is stored.** The server keeps no answers, not even briefly in memory between calls.
 - **Passed on only at the user's request.** Answers go only to the client of the person who called the tool.
-- **The audit log** (when enabled) holds numbers, flags and counts, never names, amounts or free text (free text is hashed).
+- **The audit log** (when enabled) holds numbers, flags and counts, never names, e-mail addresses or free text (free text is hashed). For a change it also holds the new prices and stock limits (`sales_price`, `recommended_cost_price`, `min_stock` and the like, also per row of a batch), the largest discount in percent on the document, and `mailChanged: true` when an e-mail address or copy that documents go to was set, never the address itself.
+- **No bank details.** A supplier's bank details are never shown: every answer has `has_bank_account` (true or false) in place of `bank_account`, and no tool sends them.
+- **Stock changes are dated today or up to 31 days back.** Rackbeat takes any date, but a stock adjustment, move or count dated further back changes stock values in a period that is usually closed in the accounts (Rackbeat's API does not say which periods are closed); a later date is refused too.
 
 ## Quick start
 

@@ -14,6 +14,12 @@
 - Part deliveries: `update_receipt_line` and `update_shipment_line` change one line of a goods receipt or shipment
   before it is marked (quantity, location, batches, and picked for a shipment line). A receipt or shipment that is
   already marked is not changed.
+- Stock adjustments, moves and count bookings are dated today or up to 31 days back; an earlier date is refused.
+- The audit record of a change holds the new prices and stock limits (also per row of a batch), the largest
+  discount in percent, and `mailChanged: true` when an e-mail address or copy that documents go to was set (never
+  the address).
+- Bank details are never shown: answers have `has_bank_account` in place of `bank_account` (suppliers, and any
+  other answer that carries bank fields).
 
 ## 0.1.0
 

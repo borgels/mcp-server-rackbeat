@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { rackbeatToolCatalog, type GatewayJsonValue } from '../src/gateway.js';
 import { historyOf } from '../src/rackbeat/checks.js';
-import { todayInDenmark } from '../src/rackbeat/resources.js';
+import { stockDateProblem, todayInDenmark } from '../src/rackbeat/resources.js';
+import { auditTarget } from '../src/rackbeat/audit.js';
 import { BASE, gateway, texts } from './helpers.js';
 
 const originalEnv = { ...process.env };
@@ -385,6 +386,58 @@ describe('history of a record', () => {
     expect(historyOf({ delivered_at: '2026-11-03' })).toBe('delivered_at');
     expect(historyOf({ emailed_by: { id: 1 } })).toBe('emailed_by');
     expect(historyOf({ related_invoice_numbers: [7102] })).toBe('related_invoice_numbers');
+  });
+});
+
+describe('safety', () => {
+  it('dates a stock change today or up to 31 days back, never earlier or later', () => {
+    const now = new Date('2026-12-08T12:00:00Z');
+    expect(stockDateProblem('2026-12-08', now)).toBeUndefined();
+    expect(stockDateProblem('2026-11-07', now)).toBeUndefined();
+    expect(stockDateProblem('2026-11-06', now)).toContain('more than 31 days back');
+    expect(stockDateProblem('2026-12-09', now)).toContain('in the future');
+    // Across the turn of the year and a leap day.
+    expect(stockDateProblem('2027-12-31', new Date('2028-01-31T12:00:00Z'))).toBeUndefined();
+    expect(stockDateProblem('2028-02-01', new Date('2028-03-03T12:00:00Z'))).toBeUndefined();
+    expect(stockDateProblem('2028-01-31', new Date('2028-03-03T12:00:00Z'))).toContain('more than 31 days back');
+  });
+
+  it('refuses a stock move or count booked more than 31 days back before anything is sent', async () => {
+    const { gw, fetchImpl } = gateway({});
+    const move = await gw.callTool('move_stock', { reason: 'Refill', from_location_number: 1, to_location_number: 2, regulated_at: '2020-01-01', lines: [{ item_id: '1', quantity: 1 }] });
+    const count = await gw.callTool('book_stock_count', { id: 5, regulated_at: '2020-01-01' });
+    for (const result of [move, count]) {
+      expect(result.isError).toBe(true);
+      expect(texts(result).join(' ')).toContain('Nothing was changed');
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('logs new prices, the largest discount and that a mail address changed, but never the address', () => {
+    expect(auditTarget({ number: '1', sales_price: 149, recommended_cost_price: 80 }, { write: true })).toMatchObject({ number: '1', sales_price: 149, recommended_cost_price: 80 });
+    expect(auditTarget({ items: [{ number: '1', sales_price: 149 }, { number: '2', min_stock: 5 }, { number: '3' }] }, { write: true })).toMatchObject({
+      itemPrices: [{ number: '1', sales_price: 149 }, { number: '2', min_stock: 5 }],
+    });
+    const order = auditTarget({ customer_id: '1', lines: [{ item_id: '1', quantity: 1, discount_percentage: 5 }, { item_id: '2', quantity: 1, discount_percentage: 60 }] }, { write: true });
+    expect(order).toMatchObject({ largestDiscountPercentage: 60, lines: 2 });
+    const customer = auditTarget({ number: '1', invoice_email: 'bogholderi@kunde.test' }, { write: true });
+    expect(customer).toMatchObject({ mailChanged: true });
+    expect(JSON.stringify(customer)).not.toContain('kunde.test');
+    expect(auditTarget({ number: '1', delivery_address: { email: 'x@kunde.test' } }, { write: true })).toMatchObject({ mailChanged: true });
+    // A read is logged as before: a search by e-mail is not a change.
+    expect(auditTarget({ email: 'x@kunde.test', sales_price: 1 })).toEqual({});
+  });
+
+  it('never shows bank details: only whether a supplier has them', async () => {
+    const { gw } = gateway({
+      [`GET ${BASE}/suppliers/1001`]: { body: { supplier: { number: 1001, name: 'Leverandør A', bank_account: '1234 0001234567', payment_type: 'bank' } } },
+      [`GET ${BASE}/suppliers`]: { status: 206, body: { suppliers: [{ number: 1001, bank_account: '1234 0001234567' }, { number: 1002, bank_account: '' }], total: 2 } },
+    });
+    const one = await gw.callTool('get_supplier', { number: 1001 });
+    expect(one.structuredContent).toMatchObject({ supplier: { number: 1001, has_bank_account: true } });
+    const all = await gw.callTool('list_suppliers', {});
+    expect(all.structuredContent).toMatchObject({ suppliers: [{ has_bank_account: true }, { has_bank_account: false }] });
+    expect(JSON.stringify([one, all])).not.toContain('0001234567');
   });
 });
 

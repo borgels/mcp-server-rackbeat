@@ -3,7 +3,8 @@ import { WRITE_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
 import { batchItems, batchOutputShape } from '../batch.js';
 import { adjustmentRow, createStockAdjustments, type AdjustmentRow } from '../rackbeat/batches.js';
 import type { UpstreamClient } from '../rackbeat/client.js';
-import { dateSchema, numberSchema, quantitySchema, todayInDenmark } from '../rackbeat/resources.js';
+import { NotSentError } from '../rackbeat/checks.js';
+import { dateSchema, numberSchema, quantitySchema, stockDateProblem, todayInDenmark } from '../rackbeat/resources.js';
 import { defineTool, type ToolDefinition } from './define.js';
 import { changeTool, filters, listTool } from './factory.js';
 
@@ -19,6 +20,12 @@ const trackedQuantities = {
     .optional()
     .describe('Serial numbers, for items with serial numbers.'),
 };
+
+/** Refuses a stock change dated in the future or more than a month back (stockDateProblem). */
+async function checkStockDate(_client: UpstreamClient, input: Record<string, unknown>): Promise<void> {
+  const problem = typeof input.regulated_at === 'string' ? stockDateProblem(input.regulated_at) : undefined;
+  if (problem) throw new NotSentError(`Not sent: ${problem}. Nothing was changed.`);
+}
 
 const inventoryFilters = {
   isBooked: filters.bool('is_booked', 'Booked (true) or drafts (false).'),
@@ -68,7 +75,7 @@ export const INVENTORY_TOOLS: ToolDefinition[] = [
       description: z.string().trim().max(500).optional(),
       from_location_number: numberSchema.describe('From location number.'),
       to_location_number: numberSchema.describe('To location number.'),
-      regulated_at: dateSchema.optional().describe('Date (YYYY-MM-DD). Default today.'),
+      regulated_at: dateSchema.optional().describe('Date (YYYY-MM-DD): today or up to 31 days back. Default today.'),
       lines: z
         .array(z.strictObject({ item_id: numberSchema.describe('Item number.'), quantity: quantitySchema.positive().describe('Quantity to move.'), ...trackedQuantities }))
         .min(1)
@@ -77,6 +84,7 @@ export const INVENTORY_TOOLS: ToolDefinition[] = [
       book: z.boolean().optional().describe('Book the move at once. Default false: a draft.'),
     },
     toBody: fields => ({ regulated_at: todayInDenmark(), ...fields }),
+    before: checkStockDate,
     functions: [],
   }),
   listTool({ name: 'list_stock_counts', title: 'List Stock Count Drafts', description: 'Counted quantities waiting to be booked (stock count drafts).', path: '/inventory/checking-drafts', summary: 'Listed stock counts.' }),
@@ -111,8 +119,9 @@ export const INVENTORY_TOOLS: ToolDefinition[] = [
     path: '/inventory/checking-drafts/{id}/book',
     summary: 'Booked stock count.',
     segments: { id: 'Stock count draft id.' },
-    body: { regulated_at: dateSchema.optional().describe('Date of the count (YYYY-MM-DD). Default today.') },
+    body: { regulated_at: dateSchema.optional().describe('Date of the count (YYYY-MM-DD): today or up to 31 days back. Default today.') },
     toBody: fields => ({ regulated_at: todayInDenmark(), ...fields }),
+    before: checkStockDate,
     functions: [],
   }),
   listTool({

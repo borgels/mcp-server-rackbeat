@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { UNTRUSTED_RESULT_NOTE } from '../rackbeat/annotations.js';
 import { assertAuditLogWritable, auditTarget, newRequestId, writeAuditEvent } from '../rackbeat/audit.js';
 import { readOnlyClient } from '../rackbeat/client.js';
+import { hideBankDetails } from '../rackbeat/resources.js';
 import type { ActAs } from '../act-as.js';
 import { formatUnknownError } from '../errors.js';
 import { batchChangedNothing, batchSummary, type BatchOutcome } from '../batch.js';
@@ -133,7 +134,8 @@ export async function executeTool(
   const { requestId, caller } = normaliseCallContext(context);
   // A batch is audited as one call with its number of rows; the outcome per row goes in the finish record as counts.
   const rows = tool.batch && Array.isArray(input.items) ? input.items.length : undefined;
-  const target = rows === undefined ? auditTarget(input) : { ...auditTarget(input), items: rows };
+  const write = !tool.annotations.readOnlyHint;
+  const target = rows === undefined ? auditTarget(input, { write }) : { ...auditTarget(input, { write }), items: rows };
   const { redactor } = client;
 
   const policy = checkToolPolicy(tool.name, tool.annotations.readOnlyHint);
@@ -155,7 +157,8 @@ export async function executeTool(
 
   try {
     const handlerClient = tool.annotations.readOnlyHint ? readOnlyClient(client, tool.name) : client;
-    const result = await tool.handler(handlerClient, input as never);
+    // Bank details never leave the server, from any tool (hideBankDetails).
+    const result = hideBankDetails(await tool.handler(handlerClient, input as never));
     const batch = asBatchOutcome(tool, result);
     await writeAuditEvent({
       requestId,
