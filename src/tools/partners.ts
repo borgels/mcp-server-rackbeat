@@ -66,6 +66,9 @@ const partyFilters = {
 };
 
 /** The records a note can be put on, with the path of their notes. */
+// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
+// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
+// create a supplier name theirs.
 export const NOTE_PATHS = {
   order: '/orders/{number}/notes',
   customer: '/customers/{number}/notes',

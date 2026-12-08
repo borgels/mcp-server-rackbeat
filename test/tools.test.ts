@@ -110,13 +110,13 @@ describe('MCP tool surface', () => {
   });
 
   it('removes disabled tools and refuses unknown names', async () => {
-    process.env.RACKBEAT_DISABLED_TOOLS = 'add_note,delete_product';
+    process.env.RACKBEAT_DISABLED_TOOLS = 'add_note,delete_order';
     const { mcpClient } = await connect();
     const { tools } = await mcpClient.listTools();
     const names = tools.map(t => t.name);
     expect(names).toHaveLength(RACKBEAT_TOOLS.length - 2);
     expect(names).not.toContain('rackbeat_add_note');
-    expect(names).not.toContain('rackbeat_delete_product');
+    expect(names).not.toContain('rackbeat_delete_order');
     expect(names).toContain('rackbeat_get_product');
 
     process.env.RACKBEAT_DISABLED_TOOLS = 'no_such_tool';

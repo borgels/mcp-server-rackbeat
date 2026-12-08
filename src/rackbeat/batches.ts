@@ -3,7 +3,7 @@ import { rowWrite, runBatch, type BatchOutcome } from '../batch.js';
 import { formatUnknownError, nestedFailuresAsStatus } from '../errors.js';
 import type { UpstreamClient } from './client.js';
 import { redactInScope } from './policy.js';
-import { dateSchema, defined, fillPath, numberSchema, quantitySchema } from './resources.js';
+import { dateSchema, defined, fillPath, numberSchema, quantitySchema, todayInDenmark } from './resources.js';
 
 /**
  * Changes in batch for everyday work (src/batch.ts). Rackbeat has no batch endpoint for these, so each row is its own
@@ -61,9 +61,6 @@ export const adjustmentRow = z.strictObject({
 
 export type AdjustmentRow = z.infer<typeof adjustmentRow>;
 
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 export async function createStockAdjustments(
   client: UpstreamClient,
@@ -75,7 +72,7 @@ export async function createStockAdjustments(
       if (row.mode === 'set' && first !== index) return 'sets the same item on the same location as an earlier row';
       if (row.mode === 'add' && row.quantity === 0) return 'a quantity of 0 changes nothing';
       if (row.mode === 'set' && row.quantity < 0) return 'a counted quantity cannot be negative';
-      if (row.regulated_at !== undefined && row.regulated_at > today()) return 'the date is in the future';
+      if (row.regulated_at !== undefined && row.regulated_at > todayInDenmark()) return 'the date is in the future';
       return undefined;
     },
     sendOne: row => {
@@ -84,7 +81,7 @@ export async function createStockAdjustments(
         ...rest,
         adjustment_type: 'quantity',
         regulate_diff: mode === 'set',
-        regulated_at: regulated_at ?? today(),
+        regulated_at: regulated_at ?? todayInDenmark(),
         book: input.book === true,
       });
       return rowWrite(client.post('/inventory-adjustments', body)).then(answer => nestedFailuresAsStatus(answer));

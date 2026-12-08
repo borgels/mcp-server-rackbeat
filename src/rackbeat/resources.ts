@@ -26,6 +26,11 @@ export const numberSchema = z
   ])
   .transform(value => String(value));
 
+/** Today's date in Denmark (YYYY-MM-DD), where Rackbeat's accounts keep their dates; never the UTC date. */
+export function todayInDenmark(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
 /** A date, YYYY-MM-DD. */
 export const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'a date as YYYY-MM-DD');
 

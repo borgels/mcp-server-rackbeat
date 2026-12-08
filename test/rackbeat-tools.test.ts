@@ -1,6 +1,7 @@
 // The Rackbeat tools against answers in the form of Rackbeat's API reference (developer.rackbeat.com).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { rackbeatToolCatalog, type GatewayJsonValue } from '../src/gateway.js';
+import { todayInDenmark } from '../src/rackbeat/resources.js';
 import { BASE, gateway, texts } from './helpers.js';
 
 const originalEnv = { ...process.env };
@@ -117,11 +118,14 @@ describe('documents', () => {
       [`GET ${BASE}/customer-invoices/7001`]: { body: { customer_invoice: { number: 7001, is_booked: true } } },
       [`GET ${BASE}/orders/offers/3001`]: { body: { offer: { number: 3001, is_sent: true } } },
       [`GET ${BASE}/purchase-orders/9001`]: { body: { purchase_order: { number: 9001 } } },
+      [`GET ${BASE}/orders/5003`]: { body: { order: { number: 5003, is_booked: false, is_shipped: true } } },
     });
     for (const [tool, number] of [
       ['delete_order', 5002],
       ['delete_customer_invoice', 7001],
       ['delete_offer', 3001],
+      // A draft that is shipped anyway has history.
+      ['delete_order', 5003],
       // No status in the answer: not known to be a draft.
       ['delete_purchase_order', 9001],
     ] as const) {
@@ -132,9 +136,23 @@ describe('documents', () => {
     expect(calls(fetchImpl).every(c => c.method === 'GET')).toBe(true);
   });
 
+  it('deletes an offer and an invoice that are drafts', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/orders/offers/3002`]: { body: { offer: { number: 3002, is_sent: false, is_accepted: false } } },
+      [`DELETE ${BASE}/orders/offers/3002`]: { status: 200, body: {} },
+      [`GET ${BASE}/customer-invoices/7002`]: { body: { customer_invoice: { number: 7002, is_booked: false } } },
+      [`DELETE ${BASE}/customer-invoices/7002`]: { status: 200, body: {} },
+    });
+    expect((await gw.callTool('delete_offer', { number: 3002 })).isError).toBeUndefined();
+    expect((await gw.callTool('delete_customer_invoice', { number: 7002 })).isError).toBeUndefined();
+    expect(calls(fetchImpl).map(c => c.method)).toEqual(['GET', 'DELETE', 'GET', 'DELETE']);
+  });
+
   it('marks the tools that bill or book with their business function', () => {
     const functions = Object.fromEntries(rackbeatToolCatalog.map(entry => [entry.name, entry.functions]));
-    expect(functions.book_customer_invoice).toEqual(['invoice.issue']);
+    expect(functions.book_customer_invoice).toEqual(['invoice.issue', 'credit_note.issue', 'ledger.post']);
+    expect(functions.create_customer_invoice).toEqual(['invoice.issue', 'ledger.post']);
+    expect(functions.delete_product).toBeUndefined();
     expect(functions.create_credit_note).toEqual(['credit_note.issue']);
     expect(functions.book_supplier_invoice).toEqual(['ledger.post']);
     expect(functions.create_supplier).toEqual(['supplier.create']);
@@ -193,5 +211,14 @@ describe('stock', () => {
     expect(result.isError).toBe(true);
     expect(texts(result).join(' ')).toContain('Nothing was changed');
     expect(texts(result).join(' ')).not.toContain('note field');
+  });
+});
+
+describe('today', () => {
+  it('is the date in Denmark, not in UTC', () => {
+    // 23:30 UTC on 31 December is 00:30 on 1 January in Copenhagen (winter time).
+    expect(todayInDenmark(new Date('2026-12-31T23:30:00Z'))).toBe('2027-01-01');
+    // 21:30 UTC in summer is 23:30 the same day in Copenhagen.
+    expect(todayInDenmark(new Date('2026-07-01T21:30:00Z'))).toBe('2026-07-01');
   });
 });

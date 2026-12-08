@@ -3,7 +3,7 @@ import { WRITE_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
 import { batchItems, batchOutputShape } from '../batch.js';
 import { adjustmentRow, createStockAdjustments, type AdjustmentRow } from '../rackbeat/batches.js';
 import type { UpstreamClient } from '../rackbeat/client.js';
-import { dateSchema, numberSchema, quantitySchema } from '../rackbeat/resources.js';
+import { dateSchema, numberSchema, quantitySchema, todayInDenmark } from '../rackbeat/resources.js';
 import { defineTool, type ToolDefinition } from './define.js';
 import { changeTool, filters, listTool } from './factory.js';
 
@@ -28,10 +28,10 @@ const inventoryFilters = {
   dateTo: filters.date('date_to', 'Date to', true),
 };
 
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
+// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
+// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
+// create a supplier name theirs.
 export const INVENTORY_TOOLS: ToolDefinition[] = [
   listTool({ name: 'list_inventory_transactions', title: 'List Inventory Transactions', description: 'Every stock movement (in and out, with unit price), newest first.', path: '/inventory/transactions', summary: 'Listed inventory transactions.' }),
   listTool({ name: 'list_stock_adjustments', title: 'List Stock Adjustments', description: 'Stock adjustments (regulations) with reason, item, location and quantity.', path: '/inventory-adjustments', summary: 'Listed stock adjustments.', filters: { ...inventoryFilters, category: filters.number('regulation_type', 'Adjustment category number.') } }),
@@ -76,7 +76,7 @@ export const INVENTORY_TOOLS: ToolDefinition[] = [
         .describe('What to move.'),
       book: z.boolean().optional().describe('Book the move at once. Default false: a draft.'),
     },
-    toBody: fields => ({ regulated_at: today(), ...fields }),
+    toBody: fields => ({ regulated_at: todayInDenmark(), ...fields }),
     functions: [],
   }),
   listTool({ name: 'list_stock_counts', title: 'List Stock Count Drafts', description: 'Counted quantities waiting to be booked (stock count drafts).', path: '/inventory/checking-drafts', summary: 'Listed stock counts.' }),
@@ -112,7 +112,7 @@ export const INVENTORY_TOOLS: ToolDefinition[] = [
     summary: 'Booked stock count.',
     segments: { id: 'Stock count draft id.' },
     body: { regulated_at: dateSchema.optional().describe('Date of the count (YYYY-MM-DD). Default today.') },
-    toBody: fields => ({ regulated_at: today(), ...fields }),
+    toBody: fields => ({ regulated_at: todayInDenmark(), ...fields }),
     functions: [],
   }),
   listTool({

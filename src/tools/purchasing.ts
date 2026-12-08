@@ -35,6 +35,9 @@ const PURCHASE_DRAFT: DraftCheck = {
   instead: 'Cancel it with cancel_purchase_order instead.',
 };
 
+// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
+// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
+// create a supplier name theirs.
 export const PURCHASING_TOOLS: ToolDefinition[] = [
   listTool({
     name: 'list_purchase_orders',

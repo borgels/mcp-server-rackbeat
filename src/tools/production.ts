@@ -20,6 +20,9 @@ const registrationLot = z.strictObject({
     .describe('Serial numbers of the produced items, for items with serial numbers.'),
 });
 
+// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
+// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
+// create a supplier name theirs.
 export const PRODUCTION_TOOLS: ToolDefinition[] = [
   listTool({
     name: 'list_production_orders',

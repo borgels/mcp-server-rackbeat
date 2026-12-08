@@ -24,7 +24,7 @@ const itemFields = {
   min_stock: quantitySchema.optional().describe('Minimum stock: Rackbeat suggests reordering below it.'),
   min_order: quantitySchema.optional().describe('Minimum order quantity.'),
   min_sales: quantitySchema.optional().describe('Minimum sales quantity.'),
-  is_barred: z.boolean().optional().describe('Barred: not to be sold or bought. Bar an item instead of deleting it.'),
+  is_barred: z.boolean().optional().describe('Barred: not to be sold or bought. Bar an item to stop using it; no tool deletes products.'),
   has_batch_control: z.boolean().optional().describe('Track batches.'),
   has_serial_numbers: z.boolean().optional().describe('Track serial numbers.'),
   physical: z
@@ -66,6 +66,9 @@ const productFilters = {
   updatedFrom: filters.updatedFrom,
 };
 
+// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
+// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
+// create a supplier name theirs.
 export const ITEM_TOOLS: ToolDefinition[] = [
   listTool({
     name: 'list_products',
@@ -193,18 +196,6 @@ export const ITEM_TOOLS: ToolDefinition[] = [
     // Setting prices is none of the business functions (src/functions.ts).
     functions: [],
     handler: async (client: UpstreamClient, input: { items: z.infer<typeof productPriceRow>[] }) => setProductPrices(client, input),
-  }),
-  changeTool({
-    name: 'delete_product',
-    title: 'Delete Product',
-    description: 'Delete a product. Rackbeat refuses a product that has been on documents or has stock movements; bar it with update_product instead.',
-    method: 'DELETE',
-    path: '/products/{number}',
-    summary: 'Deleted product.',
-    segments: { number: 'Product number.' },
-    destructive: true,
-    // Deleting a product is none of the business functions (src/functions.ts).
-    functions: [],
   }),
   listTool({
     name: 'list_boms',

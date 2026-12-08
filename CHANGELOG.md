@@ -21,5 +21,5 @@ First version, built from Rackbeat's public API reference (developer.rackbeat.co
   production orders and registrations; stock adjustments (in batch), stock counts, moves and transport movements;
   sales prices and minimum stock in batch.
 - Deletion only of drafts (orders, offers, customer invoices, purchase orders), checked on the record right before
-  the delete, and of products, which Rackbeat itself refuses once they have history. Settings are read only; no tool
-  names a receiver of money or mail.
+  the delete. Products are barred, never deleted. Settings are read only; no tool names a receiver of money or mail.
+  Dates that default to today are today in Denmark (Europe/Copenhagen).

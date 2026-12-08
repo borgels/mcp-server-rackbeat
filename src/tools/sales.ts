@@ -53,6 +53,9 @@ const INVOICE_DRAFT: DraftCheck = {
   instead: 'Make a credit note with create_credit_note instead.',
 };
 
+// A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
+// orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
+// create a supplier name theirs.
 export const SALES_TOOLS: ToolDefinition[] = [
   // Offers
   listTool({
@@ -219,7 +222,8 @@ export const SALES_TOOLS: ToolDefinition[] = [
     draftPath: '/customer-invoices/drafts',
     body: invoiceBody,
     summary: 'Created customer invoice.',
-    functions: ['invoice.issue'],
+    // With draft false it is booked at once and passed on to the accounting system.
+    functions: ['invoice.issue', 'ledger.post'],
   }),
   changeTool({ name: 'update_customer_invoice', title: 'Update Customer Invoice', description: 'Change a draft invoice. Only the fields given are changed; lines, when given, replace all lines.', method: 'PUT', path: '/customer-invoices/{number}', summary: 'Updated customer invoice.', segments: { number: 'Invoice number.' }, body: partial(invoiceBody), functions: [] }),
   changeTool({
@@ -232,7 +236,8 @@ export const SALES_TOOLS: ToolDefinition[] = [
     segments: { number: 'Invoice number.' },
     body: { sendMail: sendMailField },
     toBody: withMail,
-    functions: ['invoice.issue'],
+    // Books invoices and credit notes alike, and passes them on to the accounting system.
+    functions: ['invoice.issue', 'credit_note.issue', 'ledger.post'],
   }),
   changeTool({ name: 'send_customer_invoice', title: 'Send Customer Invoice', description: "E-mail a booked invoice to the customer's invoice e-mail address.", method: 'POST', path: '/customer-invoices/{number}/send', summary: 'Sent customer invoice.', segments: { number: 'Invoice number.' }, functions: ['invoice.issue'] }),
   changeTool({ name: 'create_credit_note', title: 'Create Credit Note', description: 'Create a credit note for a booked invoice, as a draft to check and book.', method: 'POST', path: '/customer-invoices/{number}/create-creditnote', summary: 'Created credit note.', segments: { number: 'Invoice number.' }, functions: ['credit_note.issue'] }),
