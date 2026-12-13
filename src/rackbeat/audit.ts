@@ -177,7 +177,7 @@ function changesMail(value: Record<string, unknown>): boolean {
   return sets(value) || sets(value.delivery_address) || sets(value.address);
 }
 
-/** The new prices of the rows of a batch (set_product_prices), each with its number; rows without a price are left out. */
+/** The new prices of the rows of a batch (set_prices_and_stock_limits), each with its number; rows without a price are left out. */
 function rowPrices(items: unknown): Array<Record<string, unknown>> | undefined {
   if (!Array.isArray(items)) return undefined;
   const rows = items.flatMap(row => {

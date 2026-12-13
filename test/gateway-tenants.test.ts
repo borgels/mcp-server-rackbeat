@@ -207,7 +207,7 @@ function sampleOf(schema: Record<string, unknown>): unknown {
 /** Sample input per tool, used to check each tool's declared upstream requests. */
 const SAMPLE_OVERRIDES: Record<string, GatewayJsonObject> = {
   // A row must change something.
-  set_product_prices: { items: [{ number: '1', sales_price: 149 }] },
+  set_prices_and_stock_limits: { items: [{ number: '1', sales_price: 149 }] },
   // A line change must change something.
   update_receipt_line: { number: '1', lineId: '1', quantity: 2 },
   update_shipment_line: { id: '1', lineId: '1', quantity: 2 },

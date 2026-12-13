@@ -181,15 +181,15 @@ export const ITEM_TOOLS: ToolDefinition[] = [
     functions: [],
   }),
   defineTool({
-    name: 'rackbeat_set_product_prices',
-    title: 'Set Product Prices (Rackbeat)',
+    name: 'rackbeat_set_prices_and_stock_limits',
+    title: 'Set Prices and Stock Limits (Rackbeat)',
     description:
       'Set sales price, recommended cost price, minimum stock or minimum order on up to 200 products in one call, one request per product. Every row is checked before anything is sent; the answer has one outcome per row (ok, failed with the reason, or unknown: may have been changed). Repeat only rows that failed.',
     inputShape: { items: batchItems(productPriceRow) },
     outputShape: batchOutputShape(),
     annotations: WRITE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
-    summary: 'Set product prices.',
+    summary: 'Set prices and stock limits.',
     upstream: [{ access: 'write', method: 'PUT', path: '/products/{number}' }],
     batch: { maxItems: 200, itemLogFields: ['number', 'sales_price', 'recommended_cost_price', 'min_stock', 'min_order'] },
     // Setting prices is none of the business functions (src/functions.ts).

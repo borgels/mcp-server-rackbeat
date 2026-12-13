@@ -340,7 +340,7 @@ describe('document lines, prices and locations', () => {
 
   it('lists what is on several locations in one request', async () => {
     const { gw, fetchImpl } = gateway({ [`GET ${BASE}/locations/get-stock-for-many`]: { body: { locations: [] } } });
-    expect((await gw.callTool('list_location_stock', { locations: [1001, 1002] })).isError).toBeUndefined();
+    expect((await gw.callTool('list_stock_at_locations', { locations: [1001, 1002] })).isError).toBeUndefined();
     expect(calls(fetchImpl)[0]?.url.searchParams.get('locations')).toBe('1001,1002');
   });
 });
@@ -655,5 +655,150 @@ describe('today', () => {
     expect(todayInDenmark(new Date('2026-12-31T23:30:00Z'))).toBe('2027-01-01');
     // 21:30 UTC in summer is 23:30 the same day in Copenhagen.
     expect(todayInDenmark(new Date('2026-07-01T21:30:00Z'))).toBe('2026-07-01');
+  });
+});
+
+describe('review fixes before 0.2.0', () => {
+  it('offers no sales or reordering report in get_report', async () => {
+    const { gw, fetchImpl } = gateway({});
+    for (const kind of ['sales', 'reordering']) {
+      expect((await gw.callTool('get_report', { kind })).isError, kind).toBe(true);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const report = rackbeatToolCatalog.find(entry => entry.name === 'get_report');
+    expect(JSON.stringify(report?.upstream)).not.toMatch(/reports\/(sales"|reordering)/);
+  });
+
+  it('has the new names and not the old ones', () => {
+    const names = rackbeatToolCatalog.map(entry => entry.name);
+    for (const name of ['create_goods_receipt', 'list_stock_at_locations', 'set_prices_and_stock_limits']) expect(names).toContain(name);
+    for (const name of ['receive_purchase_order', 'list_location_stock', 'set_product_prices']) expect(names).not.toContain(name);
+  });
+
+  it('creates a goods receipt without receiving it by default, and receives it in the same call with receive', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`POST ${BASE}/purchase-orders/7001/create-receipt`]: { status: 201, body: { purchase_order_receipt: { number: 9001, is_received: false } } },
+      [`POST ${BASE}/purchase-orders/receipts/9001/mark-received`]: { body: { purchase_order_receipt: { number: 9001, is_received: true } } },
+    });
+    expect((await gw.callTool('create_goods_receipt', { number: 7001 })).isError).toBeUndefined();
+    const received = await gw.callTool('create_goods_receipt', { number: 7001, receive: true });
+    expect(received.isError).toBeUndefined();
+    expect(calls(fetchImpl).map(c => `${c.method} ${c.url.pathname}`)).toEqual([
+      'POST /api/purchase-orders/7001/create-receipt',
+      'POST /api/purchase-orders/7001/create-receipt',
+      'POST /api/purchase-orders/receipts/9001/mark-received',
+    ]);
+  });
+
+  it('does not mark anything received when the receipt number is not in the answer', async () => {
+    const { gw, fetchImpl } = gateway({ [`POST ${BASE}/purchase-orders/7002/create-receipt`]: { status: 201, body: { ok: true } } });
+    const result = await gw.callTool('create_goods_receipt', { number: 7002, receive: true });
+    expect(result.isError).toBeUndefined();
+    expect(texts(result).join(' ')).toContain('was not marked received');
+    expect(calls(fetchImpl).map(c => c.url.pathname)).toEqual(['/api/purchase-orders/7002/create-receipt']);
+  });
+
+  it('keeps the created receipt in the answer when marking it received fails, and never says nothing was changed', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`POST ${BASE}/purchase-orders/7003/create-receipt`]: { status: 201, body: { purchase_order_receipt: { number: 9003 } } },
+      [`POST ${BASE}/purchase-orders/receipts/9003/mark-received`]: { status: 422, body: { errors: { lines: ['The lines field is invalid.'] } } },
+      [`POST ${BASE}/purchase-orders/7004/create-receipt`]: { status: 201, body: { purchase_order_receipt: { number: 9004 } } },
+      [`POST ${BASE}/purchase-orders/receipts/9004/mark-received`]: { status: 503, body: {} },
+    });
+    const refused = texts(await gw.callTool('create_goods_receipt', { number: 7003, receive: true })).join(' ');
+    expect(refused).toContain('9003');
+    expect(refused).toContain('"received":"failed"');
+    expect(refused).toContain('Do not create another receipt');
+    expect(refused).not.toContain('Nothing was changed');
+    const unclear = texts(await gw.callTool('create_goods_receipt', { number: 7004, receive: true })).join(' ');
+    expect(unclear).toContain('"received":"unknown"');
+    expect(unclear).toContain('get_purchase_receipt');
+    expect(calls(fetchImpl).filter(c => c.url.pathname.endsWith('/create-receipt'))).toHaveLength(2);
+  });
+
+  const line = { item_id: '1', quantity: 2 };
+
+  it('replaces the lines of an open document after checking it, and never of one that is done or unclear', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/orders/5001`]: { body: { order: { number: 5001, is_shipped: false, is_invoiced: false, is_cancelled: false, is_archived: false } } },
+      [`PUT ${BASE}/orders/5001`]: { body: { order: { number: 5001 } } },
+      [`GET ${BASE}/orders/5002`]: { body: { order: { number: 5002, is_shipped: false, is_invoiced: true, is_cancelled: false, is_archived: false } } },
+      [`GET ${BASE}/orders/offers/3001`]: { body: { offer: { number: 3001, is_sent: true, is_accepted: false, is_rejected: false } } },
+      [`GET ${BASE}/purchase-orders/7001`]: { body: { purchase_order: { number: 7001, is_received: true, is_invoiced: false, is_cancelled: false } } },
+      [`GET ${BASE}/customer-invoices/6001`]: { body: { customer_invoice: { number: 6001 } } },
+    });
+    expect((await gw.callTool('update_order', { number: 5001, lines: [line] })).isError).toBeUndefined();
+    for (const [tool, number] of [['update_order', 5002], ['update_offer', 3001], ['update_purchase_order', 7001], ['update_customer_invoice', 6001]] as const) {
+      const result = await gw.callTool(tool, { number, lines: [line] });
+      expect(result.isError, `${tool} ${number}`).toBe(true);
+      expect(texts(result).join(' ')).toContain('Nothing was changed');
+    }
+    expect(calls(fetchImpl).filter(c => c.method !== 'GET').map(c => `${c.method} ${c.url.pathname}`)).toEqual(['PUT /api/orders/5001']);
+  });
+
+  it('changes the header without reading the document when no lines are given', async () => {
+    const { gw, fetchImpl } = gateway({ [`PUT ${BASE}/orders/5002`]: { body: { order: { number: 5002 } } } });
+    expect((await gw.callTool('update_order', { number: 5002, note: 'Ring before delivery' })).isError).toBeUndefined();
+    expect(calls(fetchImpl).map(c => `${c.method} ${c.url.pathname}`)).toEqual(['PUT /api/orders/5002']);
+  });
+
+  it('says in the description that lines replaces all lines and names the line tools', () => {
+    const description = (name: string) => rackbeatToolCatalog.find(entry => entry.name === name)?.description ?? '';
+    for (const name of ['update_order', 'update_offer', 'update_purchase_order', 'update_customer_invoice']) expect(description(name)).toContain('replaces ALL lines');
+    expect(description('update_order')).toContain('update_order_line');
+    expect(description('update_purchase_order')).toContain('update_purchase_order_line');
+    expect(description('update_customer_invoice')).toContain('update_customer_invoice_line');
+  });
+
+  it('never changes the supplier of a purchase order or supplier invoice', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`GET ${BASE}/supplier-invoices/8003`]: { body: { supplier_invoice: { number: 8003, is_booked: false } } },
+      [`PUT ${BASE}/supplier-invoices/8003`]: { body: { supplier_invoice: { number: 8003 } } },
+      [`PUT ${BASE}/purchase-orders/7002`]: { body: { purchase_order: { number: 7002 } } },
+    });
+    expect((await gw.callTool('update_supplier_invoice', { number: 8003, supplier_id: 2002 })).isError).toBe(true);
+    expect((await gw.callTool('update_purchase_order', { number: 7002, supplier_id: 2002 })).isError).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    for (const name of ['update_supplier_invoice', 'update_purchase_order']) {
+      const entry = rackbeatToolCatalog.find(tool => tool.name === name);
+      expect(JSON.stringify(entry?.inputSchema), name).not.toContain('supplier_id');
+    }
+    expect((await gw.callTool('update_supplier_invoice', { number: 8003, invoice_number: 'F-1' })).isError).toBeUndefined();
+    expect(calls(fetchImpl).find(c => c.method === 'PUT')?.body).toEqual({ invoice_number: 'F-1' });
+  });
+
+  it('filters inventory transactions by item, group, category and date', async () => {
+    const { gw, fetchImpl } = gateway({ [`GET ${BASE}/inventory/transactions`]: { status: 206, body: { inventory_transactions: [], total: 0, pages: 1, page: 1, limit: 20 } } });
+    const result = await gw.callTool('list_inventory_transactions', {
+      itemFrom: 'A-1',
+      itemTo: 'A-1',
+      groupFrom: 3,
+      groupTo: 4,
+      category: 2,
+      bookedDateFrom: '2026-11-01',
+      bookedDateTo: '2026-11-30',
+      ledgerDateFrom: '2026-10-01',
+      ledgerDateTo: '2026-10-31',
+    });
+    expect(result.isError).toBeUndefined();
+    const query = Object.fromEntries(calls(fetchImpl)[0]!.url.searchParams);
+    expect(query).toMatchObject({
+      item_from: 'A-1',
+      item_to: 'A-1',
+      item_group_from: '3',
+      item_group_to: '4',
+      regulation_type: '2',
+      booked_date_from: '2026-11-01 00:00:00',
+      booked_date_to: '2026-11-30 23:59:59',
+      ledger_date_from: '2026-10-01 00:00:00',
+      ledger_date_to: '2026-10-31 23:59:59',
+    });
+  });
+
+  it('says that order revenue is by order date, in which currency, and paged', () => {
+    const description = rackbeatToolCatalog.find(entry => entry.name === 'get_order_revenue')?.description ?? '';
+    expect(description).toContain('by order date');
+    expect(description).toContain('base currency');
+    expect(description).toContain('Paged');
   });
 });

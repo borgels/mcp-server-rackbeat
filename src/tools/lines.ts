@@ -4,7 +4,7 @@ import { NotSentError } from '../rackbeat/checks.js';
 import type { UpstreamClient } from '../rackbeat/client.js';
 import { nestedFailuresAsStatus } from '../errors.js';
 import { defined, documentLine, fillPath, numberSchema, unwrap } from '../rackbeat/resources.js';
-import { defineTool, type ToolDefinition } from './define.js';
+import { defineTool, type ToolDefinition, type UpstreamOperation } from './define.js';
 
 /**
  * Changing one line of a goods receipt or a shipment before it is marked: receive or pick part of a line, on another
@@ -27,19 +27,11 @@ const batchesSchema = z
 
 const lineQuantity = z.number().finite().nonnegative().lte(1e12);
 
-interface LineToolSpec {
+interface LineToolSpec extends OpenCheck {
   name: string;
   title: string;
   description: string;
   summary: string;
-  /** GET path of the document the line is on. */
-  documentPath: string;
-  /** The key Rackbeat wraps the document in. */
-  documentKey: string;
-  /** The flags that say the document is done (received, shipped, booked); each must be false. */
-  doneFlags: string[];
-  /** What the document is, for the refusal. */
-  what: string;
   /** Path of the line. */
   linePath: string;
   /** PUT changes the line (default), DELETE removes it. */
@@ -48,6 +40,18 @@ interface LineToolSpec {
   lineKey: string;
   segments: Record<string, string>;
   body?: z.ZodRawShape;
+}
+
+/** A document whose lines are history once it is done. */
+export interface OpenCheck {
+  /** GET path of the document. */
+  documentPath: string;
+  /** The key Rackbeat wraps the document in. */
+  documentKey: string;
+  /** The flags that say the document is done (received, shipped, booked); each must be false. */
+  doneFlags: string[];
+  /** What the document is, for the refusal. */
+  what: string;
   /** What the refusal says to do instead. */
   instead?: string;
 }
@@ -56,13 +60,13 @@ interface LineToolSpec {
  * Refuses when the document is done (received, shipped, invoiced, booked, cancelled): its lines are then history.
  * When Rackbeat does not say, nothing is changed.
  */
-function requireOpen(spec: LineToolSpec) {
+export function requireOpen(spec: OpenCheck) {
   return async (client: UpstreamClient, input: Record<string, unknown>): Promise<void> => {
     const document = unwrap(nestedFailuresAsStatus(await client.get(fillPath(spec.documentPath, input))), spec.documentKey);
     for (const flag of spec.doneFlags) {
       const done = document[flag];
       if (typeof done !== 'boolean') {
-        throw new NotSentError(`Rackbeat did not say whether the ${spec.what} is done (${flag}), so the line was not changed. Nothing was changed.`);
+        throw new NotSentError(`Rackbeat did not say whether the ${spec.what} is done (${flag}), so its lines were not changed. Nothing was changed.`);
       }
       if (done) {
         throw new NotSentError(`The ${spec.what} is done (${flag}), so its lines are no longer changed.${spec.instead ? ` ${spec.instead}` : ''} Nothing was changed.`);
@@ -160,7 +164,7 @@ const lineChange = Object.fromEntries(
   Object.entries(documentLine.shape).map(([key, schema]) => [key, (schema as z.ZodType).optional()]),
 ) as z.ZodRawShape;
 
-interface DocumentLines {
+export interface DocumentLines {
   /** Tool name part: order, purchase_order, customer_invoice. */
   name: string;
   title: string;
@@ -173,7 +177,7 @@ interface DocumentLines {
   instead: string;
 }
 
-const DOCUMENTS: DocumentLines[] = [
+export const DOCUMENTS: DocumentLines[] = [
   { name: 'order', title: 'Order', what: 'order', documentPath: '/orders/{number}', documentKey: 'order', lineKey: 'order_line', doneFlags: ['is_shipped', 'is_invoiced', 'is_cancelled', 'is_archived'], getTool: 'get_order', instead: 'Ship or credit the difference instead.' },
   { name: 'purchase_order', title: 'Purchase Order', what: 'purchase order', documentPath: '/purchase-orders/{number}', documentKey: 'purchase_order', lineKey: 'purchase_order_line', doneFlags: ['is_received', 'is_invoiced', 'is_cancelled'], getTool: 'get_purchase_order', instead: 'Make a new purchase order for the difference instead.' },
   { name: 'customer_invoice', title: 'Customer Invoice', what: 'customer invoice', documentPath: '/customer-invoices/{number}', documentKey: 'customer_invoice', lineKey: 'customer_invoice_line', doneFlags: ['is_booked'], getTool: 'get_customer_invoice', instead: 'Make a credit note instead.' },
@@ -214,3 +218,30 @@ export const DOCUMENT_LINE_TOOLS: ToolDefinition[] = DOCUMENTS.flatMap(document 
     instead: document.instead,
   }),
 ]);
+
+/** The open check of an order, purchase order or customer invoice, as the line tools use it. */
+export function documentCheck(name: 'order' | 'purchase_order' | 'customer_invoice'): OpenCheck {
+  const document = DOCUMENTS.find(entry => entry.name === name);
+  if (!document) throw new Error(`No document ${name}`);
+  return document;
+}
+
+/**
+ * For update_order and the like, where `lines` replaces every line of the document: when `lines` is given, the
+ * document must not be done, as for the line tools. A change of the header alone is not checked here.
+ */
+export function whenLinesGiven(check: OpenCheck): {
+  extraUpstream: UpstreamOperation[];
+  before: (client: UpstreamClient, input: Record<string, unknown>) => Promise<void>;
+} {
+  const open = requireOpen(check);
+  return {
+    extraUpstream: [{ access: 'read', method: 'GET', path: check.documentPath }],
+    before: async (client, input) => {
+      if (input.lines !== undefined) await open(client, input);
+    },
+  };
+}
+
+/** The words for the refusal in a description: "shipped, invoiced, cancelled". */
+export const doneWords = (check: OpenCheck): string => check.doneFlags.map(flag => flag.replace(/^is_/, '')).join(', ');

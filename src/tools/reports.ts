@@ -5,12 +5,14 @@ import { dateSchema, defined, numberSchema, pageShape, readList, type PageInput 
 import { defineTool, type ToolDefinition } from './define.js';
 import { filters, listTool } from './factory.js';
 
-/** Rackbeat's reports by kind. */
+/**
+ * Rackbeat's reports by kind. Not here: the reordering report (get_reorder_list and get_reorder_suggestion read it in
+ * a fixed form) and the sales report (/reports/sales requires a `based_on` whose values Rackbeat's reference does not
+ * give; get_order_revenue gives revenue, cost and profit per order).
+ */
 export const REPORT_PATHS = {
   valuation: '/reports/valuation',
   valuation_total: '/reports/valuation/total',
-  reordering: '/reports/reordering',
-  sales: '/reports/sales',
   sales_budget: '/reports/sales-budgetting',
   batches: '/reports/batches',
   batch_counts: '/reports/batch-checking',
@@ -24,7 +26,7 @@ export const REPORT_TOOLS: ToolDefinition[] = [
     name: 'rackbeat_get_report',
     title: 'Get Report (Rackbeat)',
     description:
-      "One of Rackbeat's reports: stock valuation (per item, or the total), reordering, sales, sales against budget, batches, and stock and batch counts. Filter by date, location, item group and item range where the report takes them.",
+      "One of Rackbeat's reports: stock valuation (per item, or the total), sales against budget, batches, and stock and batch counts. Filter by date, location, item group and item range where the report takes them. For what to reorder use get_reorder_list or get_reorder_suggestion; for revenue and profit use get_order_revenue.",
     inputShape: {
       kind: z.enum(Object.keys(REPORT_PATHS) as [ReportKind, ...ReportKind[]]).describe('Which report.'),
       dateFrom: dateSchema.optional().describe('From date (YYYY-MM-DD).'),

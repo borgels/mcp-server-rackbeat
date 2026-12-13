@@ -4,14 +4,16 @@ import { dateSchema, documentLine, numberSchema, purchaseHeaderShape } from '../
 import type { ToolDefinition } from './define.js';
 import { createDocumentTool } from './documents.js';
 import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
-import { DOCUMENT_LINE_TOOLS, RECEIPT_LINE_TOOL } from './lines.js';
-import { READ_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
+import { DOCUMENT_LINE_TOOLS, RECEIPT_LINE_TOOL, documentCheck, doneWords, whenLinesGiven } from './lines.js';
+import { READ_TOOL_ANNOTATIONS, WRITE_TOOL_ANNOTATIONS } from '../rackbeat/annotations.js';
 import { NotSentError } from '../rackbeat/checks.js';
 import type { UpstreamClient } from '../rackbeat/client.js';
 import { checkSupplierInvoice, invoiceCheckShape } from '../rackbeat/invoice-check.js';
 import { getIncoming, getReorderSuggestion, incomingShape, reorderSuggestionShape } from '../rackbeat/planning.js';
 import { fillPath, unwrap } from '../rackbeat/resources.js';
-import { nestedFailuresAsStatus } from '../errors.js';
+import { formatUnknownError, nestedFailuresAsStatus } from '../errors.js';
+import { errorStatus } from '../batch.js';
+import { redactInScope } from '../rackbeat/policy.js';
 import { defineTool } from './define.js';
 
 function partial<T extends z.ZodRawShape>(shape: T): { [K in keyof T]: z.ZodOptional<T[K]> } {
@@ -36,6 +38,18 @@ const supplierInvoiceBody = {
   ...purchaseHeaderShape,
   lines,
 };
+
+/**
+ * The fields an update may change: everything but the supplier. The supplier of a purchase order or supplier invoice
+ * is who is to be paid for it (a purchase order becomes a supplier invoice), so no tool changes it on a document that
+ * exists; for another supplier, delete the draft and make a new one.
+ */
+function withoutSupplier<T extends z.ZodRawShape>(shape: T): Omit<T, 'supplier_id'> {
+  const { supplier_id: _supplier, ...rest } = shape;
+  return rest;
+}
+
+const PURCHASE_OPEN = documentCheck('purchase_order');
 
 const PURCHASE_DRAFT: DraftCheck = {
   path: '/purchase-orders/{number}',
@@ -63,6 +77,43 @@ async function requireUnbookedSupplierInvoice(client: UpstreamClient, input: Rec
   }
   if (invoice.is_booked) {
     throw new NotSentError('The supplier invoice is booked, so it is not changed. Make a credit note with create_supplier_credit_note instead. Nothing was changed.');
+  }
+}
+
+/**
+ * Creates a goods receipt and, with `receive`, marks it received: Rackbeat has no single endpoint for both (as it has
+ * create-shipment-and-ship for an order), so it is two requests. When the receipt number is not in the answer, the
+ * receipt stays unmarked and the answer says so.
+ */
+async function createGoodsReceipt(client: UpstreamClient, input: { number: string; receive?: boolean }): Promise<unknown> {
+  const created = nestedFailuresAsStatus((await client.post(fillPath('/purchase-orders/{number}/create-receipt', input), {})) ?? { ok: true });
+  if (input.receive !== true) return created;
+  const receipt = unwrap(created, 'purchase_order_receipt');
+  const receiptNumber = receipt.number;
+  if ((typeof receiptNumber !== 'number' && typeof receiptNumber !== 'string') || String(receiptNumber).trim() === '') {
+    return {
+      ...(created as Record<string, unknown>),
+      note: 'The goods receipt was created, but Rackbeat did not give its number, so it was not marked received and stock has not changed. Find it with list_purchase_receipts and mark it with mark_receipt_received.',
+    };
+  }
+  try {
+    const received = nestedFailuresAsStatus(
+      (await client.post(fillPath('/purchase-orders/receipts/{number}/mark-received', { number: String(receiptNumber) }), {})) ?? { ok: true },
+    );
+    return { receipt: created, received };
+  } catch (error) {
+    // The receipt exists now: say so, with its number, rather than "nothing was changed".
+    const status = errorStatus(error);
+    const refused = status !== undefined && status >= 400 && status < 500 && status !== 408;
+    return {
+      receipt: created,
+      received: refused ? 'failed' : 'unknown',
+      // Our error text ends with "Nothing was changed" for a refused write; here the receipt was made before it.
+      reason: redactInScope(formatUnknownError(error)).replace(/\s*Nothing was changed\./g, ''),
+      note: refused
+        ? `Goods receipt ${String(receiptNumber)} was created, but Rackbeat refused to mark it received, so stock has not changed. Do not create another receipt: fix what Rackbeat refused and mark this one with mark_receipt_received.`
+        : `Goods receipt ${String(receiptNumber)} was created, but it is not known whether it was marked received. Do not create another receipt: check it with get_purchase_receipt, and mark it with mark_receipt_received only if it is not received.`,
+    };
   }
 }
 
@@ -137,22 +188,50 @@ export const PURCHASING_TOOLS: ToolDefinition[] = [
     summary: 'Created purchase order.',
     functions: [],
   }),
-  changeTool({ name: 'update_purchase_order', title: 'Update Purchase Order', description: 'Change a purchase order. Only the fields given are changed; lines, when given, replace all lines.', method: 'PUT', path: '/purchase-orders/{number}', summary: 'Updated purchase order.', segments: { number: 'Purchase order number.' }, body: partial(purchaseOrderBody), functions: [] }),
+  changeTool({
+    name: 'update_purchase_order',
+    title: 'Update Purchase Order',
+    description: `Change a purchase order: dates, references, note. Only the fields given are changed. The supplier is never changed: for another supplier, delete the draft and make a new purchase order. lines, when given, replaces ALL lines of the purchase order (for one line use update_purchase_order_line or remove_purchase_order_line); refused then when the purchase order is ${doneWords(PURCHASE_OPEN)}, or Rackbeat does not say.`,
+    method: 'PUT',
+    path: '/purchase-orders/{number}',
+    summary: 'Updated purchase order.',
+    segments: { number: 'Purchase order number.' },
+    body: {
+      ...partial(withoutSupplier(purchaseOrderBody)),
+      lines: lines
+        .optional()
+        .describe(
+          `Replaces ALL lines of the purchase order: lines left out are removed. To change or remove one line use update_purchase_order_line or remove_purchase_order_line. Refused when the purchase order is ${doneWords(PURCHASE_OPEN)}, or Rackbeat does not say.`,
+        ),
+    },
+    ...whenLinesGiven(PURCHASE_OPEN),
+    functions: [],
+  }),
   ...DOCUMENT_LINE_TOOLS.filter(tool => tool.name.endsWith('_purchase_order_line')),
   changeTool({ name: 'book_purchase_order', title: 'Book Purchase Order', description: 'Book a draft purchase order, so it counts as on its way.', method: 'POST', path: '/purchase-orders/{number}/book', summary: 'Booked purchase order.', segments: { number: 'Purchase order number.' }, body: { sendMail: sendMailField }, toBody: withMail, functions: [] }),
   changeTool({ name: 'send_purchase_order', title: 'Send Purchase Order', description: "E-mail the purchase order to the supplier's e-mail address.", method: 'POST', path: '/purchase-orders/{number}/send-mail', summary: 'Sent purchase order.', segments: { number: 'Purchase order number.' }, functions: [] }),
   changeTool({ name: 'approve_purchase_order', title: 'Approve Purchase Order', description: 'Approve a purchase order, where purchases are approved in Rackbeat before they are sent.', method: 'POST', path: '/purchase-orders/{number}/approve', summary: 'Approved purchase order.', segments: { number: 'Purchase order number.' }, functions: [] }),
   changeTool({ name: 'reopen_purchase_order', title: 'Reopen Purchase Order', description: 'Reopen a booked purchase order so it can be changed.', method: 'POST', path: '/purchase-orders/{number}/reopen', summary: 'Reopened purchase order.', segments: { number: 'Purchase order number.' }, functions: [] }),
   changeTool({ name: 'cancel_purchase_order', title: 'Cancel Purchase Order', description: 'Cancel a purchase order; it stays in Rackbeat as cancelled.', method: 'POST', path: '/purchase-orders/{number}/cancel', summary: 'Cancelled purchase order.', segments: { number: 'Purchase order number.' }, destructive: true, functions: [] }),
-  changeTool({
-    name: 'receive_purchase_order',
-    title: 'Receive Purchase Order',
-    description: 'Create a goods receipt for what has not been received on a purchase order. For a part delivery, another location or batches, change its lines with update_receipt_line; then mark it received with mark_receipt_received, which puts the goods in stock.',
-    method: 'POST',
-    path: '/purchase-orders/{number}/create-receipt',
+  defineTool({
+    name: 'rackbeat_create_goods_receipt',
+    title: 'Create Goods Receipt (Rackbeat)',
+    description:
+      'Create a goods receipt for what has not been received on a purchase order. Stock does not change until the receipt is marked received: give receive true to mark it received in the same call (all of it, on the locations of the lines), as ship_order does for an order. For a part delivery, another location or batches, leave receive out, change its lines with update_receipt_line, then mark it received with mark_receipt_received.',
+    inputShape: {
+      number: numberSchema.describe('Purchase order number.'),
+      receive: z.boolean().optional().describe('Also mark the receipt received, so the goods go into stock now. Default false.'),
+    },
+    annotations: WRITE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
     summary: 'Created goods receipt.',
-    segments: { number: 'Purchase order number.' },
+    upstream: [
+      { access: 'write', method: 'POST', path: '/purchase-orders/{number}/create-receipt' },
+      { access: 'write', method: 'POST', path: '/purchase-orders/receipts/{number}/mark-received' },
+    ],
+    // Receiving goods is none of the business functions in src/functions.ts.
     functions: [],
+    handler: async (client: UpstreamClient, input: { number: string; receive?: boolean }) => createGoodsReceipt(client, input),
   }),
   listTool({
     name: 'list_purchase_receipts',
@@ -228,12 +307,13 @@ export const PURCHASING_TOOLS: ToolDefinition[] = [
   changeTool({
     name: 'update_supplier_invoice',
     title: 'Update Supplier Invoice',
-    description: 'Change a supplier invoice that is not booked: invoice number, date, references, note, lines. Only the fields given are changed; lines, when given, replace all lines.',
+    description:
+      "Change a supplier invoice that is not booked: the supplier's invoice number, date, references, note, lines. Only the fields given are changed; lines, when given, replaces ALL lines. The supplier is never changed: for another supplier, delete the draft with delete_supplier_invoice and make a new one.",
     method: 'PUT',
     path: '/supplier-invoices/{number}',
     summary: 'Updated supplier invoice.',
     segments: { number: 'Supplier invoice number.' },
-    body: partial(supplierInvoiceBody),
+    body: partial(withoutSupplier(supplierInvoiceBody)),
     extraUpstream: [{ access: 'read', method: 'GET', path: '/supplier-invoices/{number}' }],
     before: requireUnbookedSupplierInvoice,
     // Changing a draft invoice posts nothing; booking it does (book_supplier_invoice).
