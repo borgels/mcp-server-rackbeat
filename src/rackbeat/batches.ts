@@ -12,7 +12,7 @@ import { dateSchema, defined, fillPath, numberSchema, quantitySchema, stockDateP
 
 const describeError = (error: unknown): string => redactInScope(formatUnknownError(error));
 
-/** One row of rackbeat_set_product_prices. */
+/** One row of rackbeat_set_prices_and_stock_limits. */
 export const productPriceRow = z.strictObject({
   number: numberSchema.describe('Product number.'),
   sales_price: quantitySchema.optional().describe('New sales price excluding VAT, in the account currency.'),

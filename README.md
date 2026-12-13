@@ -32,6 +32,11 @@ Uses `rackbeat_ship_order` and `rackbeat_create_invoice_from_order`.
 
 Uses `rackbeat_check_supplier_invoice`.
 
+**"The delivery for purchase order 7012 has arrived in full. Put it in stock."**
+> Goods receipt 9031 for purchase order 7012 is created and marked received: 8 lines, 640 units, are in stock.
+
+Uses `rackbeat_create_goods_receipt` with `receive: true`. For a part delivery, the receipt's lines are changed with `rackbeat_update_receipt_line` before it is marked received.
+
 **"Write off 6 damaged units of item 1007 on shelf A-12."**
 > A stock adjustment of −6 on item 1007, shelf A-12, reason Damaged, is registered.
 
@@ -46,13 +51,13 @@ Uses `rackbeat_get_order_revenue`.
 
 | Area | What the assistant can do |
 |---|---|
-| Products and stock | Find products and stock per location, stock status, batches and serial numbers, reorder list and suggestions, goods on their way; create and update products and bills of materials, set prices for many products at once |
+| Products and stock | Find products and stock per location, stock status, batches and serial numbers, reorder list and suggestions, goods on their way; create and update products and bills of materials, set prices and minimum stock for many products at once |
 | Customers and suppliers | Read and keep customers, contacts, suppliers and their prices; notes |
 | Sales | Offers, orders, shipments (picking, part deliveries), customer invoices and credit notes; book and e-mail them; delete drafts |
 | Purchasing | Purchase orders, approval, goods receipts, supplier invoices and invoice control; book them; delete drafts |
 | Production | Production orders, missing components, registering what was produced |
 | Inventory | Stock adjustments, moves between locations, stock counts, transport between warehouses, the item ledger |
-| Reports | Stock valuation, reordering, sales, sales against budget, batches and counts, revenue and profit on orders |
+| Reports | Stock valuation, sales against budget, batches and counts, revenue and profit on orders (by order date) |
 
 Every tool, with what it refuses and what is not covered yet, is in [docs/tools.md](docs/tools.md).
 

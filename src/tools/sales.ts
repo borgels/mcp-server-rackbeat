@@ -7,7 +7,7 @@ import type { UpstreamClient } from '../rackbeat/client.js';
 import { deliveryShape, getDeliveryStatus } from '../rackbeat/planning.js';
 import { createDocumentTool } from './documents.js';
 import { changeTool, filters, getTool, listTool, sendMailField, withMail } from './factory.js';
-import { DOCUMENT_LINE_TOOLS, SHIPMENT_LINE_TOOL } from './lines.js';
+import { DOCUMENT_LINE_TOOLS, SHIPMENT_LINE_TOOL, documentCheck, doneWords, whenLinesGiven, type OpenCheck } from './lines.js';
 
 /** Every field optional, for an update. */
 function partial<T extends z.ZodRawShape>(shape: T): { [K in keyof T]: z.ZodOptional<T[K]> } {
@@ -64,6 +64,19 @@ const INVOICE_DRAFT: DraftCheck = {
   history: [{ path: '/customer-invoices/{number}/shipments', key: 'order_shipments' }],
 };
 
+/** An offer's lines are history once it is sent, accepted or rejected. */
+const OFFER_OPEN: OpenCheck = { documentPath: '/orders/offers/{number}', documentKey: 'offer', doneFlags: ['is_sent', 'is_accepted', 'is_rejected'], what: 'offer', instead: 'Make a new offer instead.' };
+const ORDER_OPEN = documentCheck('order');
+const INVOICE_OPEN = documentCheck('customer_invoice');
+
+/** The description of `lines` on an update: it replaces every line, so it is refused on a document that is done. */
+const replacingLines = (check: OpenCheck, lineTools?: string) =>
+  lines
+    .optional()
+    .describe(
+      `Replaces ALL lines of the ${check.what}: lines left out are removed.${lineTools ? ` To change, add or remove one line use ${lineTools}.` : ''} Refused when the ${check.what} is ${doneWords(check)}, or Rackbeat does not say.`,
+    );
+
 // A write tool here with `functions: []` carries out none of the business functions in src/functions.ts: offers,
 // orders, shipments, purchases, stock and production changes are none of them. The ones that bill, credit, post or
 // create a supplier name theirs.
@@ -87,7 +100,18 @@ export const SALES_TOOLS: ToolDefinition[] = [
   }),
   getTool({ name: 'get_offer', title: 'Get Offer', description: 'One offer with lines and totals.', path: '/orders/offers/{number}', summary: 'Fetched offer.', segments: { number: 'Offer number.' } }),
   createDocumentTool({ name: 'create_offer', title: 'Create Offer', description: 'Create an offer (quote) for a customer.', path: '/orders/offers', draftPath: '/orders/offers/drafts', body: offerBody, summary: 'Created offer.', functions: [] }),
-  changeTool({ name: 'update_offer', title: 'Update Offer', description: 'Change an offer. Only the fields given are changed; lines, when given, replace all lines.', method: 'PUT', path: '/orders/offers/{number}', summary: 'Updated offer.', segments: { number: 'Offer number.' }, body: partial(offerBody), functions: [] }),
+  changeTool({
+    name: 'update_offer',
+    title: 'Update Offer',
+    description: `Change an offer: dates, references, address, note. Only the fields given are changed. lines, when given, replaces ALL lines of the offer; refused then when the offer is ${doneWords(OFFER_OPEN)}, or Rackbeat does not say.`,
+    method: 'PUT',
+    path: '/orders/offers/{number}',
+    summary: 'Updated offer.',
+    segments: { number: 'Offer number.' },
+    body: { ...partial(offerBody), lines: replacingLines(OFFER_OPEN) },
+    ...whenLinesGiven(OFFER_OPEN),
+    functions: [],
+  }),
   changeTool({ name: 'send_offer', title: 'Send Offer', description: "E-mail the offer to the customer's offer e-mail address, with the layout set up in Rackbeat.", method: 'POST', path: '/orders/offers/{number}/send', summary: 'Sent offer.', segments: { number: 'Offer number.' }, functions: [] }),
   changeTool({ name: 'accept_offer', title: 'Accept Offer', description: 'Mark an offer as accepted by the customer.', method: 'POST', path: '/orders/offers/{number}/accept', summary: 'Accepted offer.', segments: { number: 'Offer number.' }, functions: [] }),
   changeTool({ name: 'reject_offer', title: 'Reject Offer', description: 'Mark an offer as rejected.', method: 'POST', path: '/orders/offers/{number}/reject', summary: 'Rejected offer.', segments: { number: 'Offer number.' }, functions: [] }),
@@ -160,7 +184,18 @@ export const SALES_TOOLS: ToolDefinition[] = [
     handler: async (client: UpstreamClient, input: { customerNumber?: string; itemNumber?: string; deliveryDateTo?: string }) => getDeliveryStatus(client, input),
   }),
   createDocumentTool({ name: 'create_order', title: 'Create Order', description: 'Create a sales order for a customer.', path: '/orders', draftPath: '/orders/drafts', body: orderBody, summary: 'Created order.', functions: [] }),
-  changeTool({ name: 'update_order', title: 'Update Order', description: 'Change an order: dates, references, address, note. Only the fields given are changed; lines, when given, replace all lines (use add_order_line to add one).', method: 'PUT', path: '/orders/{number}', summary: 'Updated order.', segments: { number: 'Order number.' }, body: partial(orderBody), functions: [] }),
+  changeTool({
+    name: 'update_order',
+    title: 'Update Order',
+    description: `Change an order: dates, references, address, note. Only the fields given are changed. lines, when given, replaces ALL lines of the order (for one line use update_order_line, add_order_line or remove_order_line); refused then when the order is ${doneWords(ORDER_OPEN)}, or Rackbeat does not say.`,
+    method: 'PUT',
+    path: '/orders/{number}',
+    summary: 'Updated order.',
+    segments: { number: 'Order number.' },
+    body: { ...partial(orderBody), lines: replacingLines(ORDER_OPEN, 'update_order_line, add_order_line or remove_order_line') },
+    ...whenLinesGiven(ORDER_OPEN),
+    functions: [],
+  }),
   ...DOCUMENT_LINE_TOOLS.filter(tool => /_order_line$/.test(tool.name) && !tool.name.includes('purchase')),
   changeTool({
     name: 'add_order_line',
@@ -256,7 +291,18 @@ export const SALES_TOOLS: ToolDefinition[] = [
     // With draft false it is booked at once and passed on to the accounting system.
     functions: ['invoice.issue', 'ledger.post'],
   }),
-  changeTool({ name: 'update_customer_invoice', title: 'Update Customer Invoice', description: 'Change a draft invoice. Only the fields given are changed; lines, when given, replace all lines.', method: 'PUT', path: '/customer-invoices/{number}', summary: 'Updated customer invoice.', segments: { number: 'Invoice number.' }, body: partial(invoiceBody), functions: [] }),
+  changeTool({
+    name: 'update_customer_invoice',
+    title: 'Update Customer Invoice',
+    description: `Change a draft invoice. Only the fields given are changed. lines, when given, replaces ALL lines of the invoice (for one line use update_customer_invoice_line or remove_customer_invoice_line); refused then when the invoice is ${doneWords(INVOICE_OPEN)}, or Rackbeat does not say.`,
+    method: 'PUT',
+    path: '/customer-invoices/{number}',
+    summary: 'Updated customer invoice.',
+    segments: { number: 'Invoice number.' },
+    body: { ...partial(invoiceBody), lines: replacingLines(INVOICE_OPEN, 'update_customer_invoice_line or remove_customer_invoice_line') },
+    ...whenLinesGiven(INVOICE_OPEN),
+    functions: [],
+  }),
   ...DOCUMENT_LINE_TOOLS.filter(tool => tool.name.endsWith('_customer_invoice_line')),
   changeTool({
     name: 'book_customer_invoice',
@@ -290,7 +336,8 @@ export const SALES_TOOLS: ToolDefinition[] = [
   listTool({
     name: 'get_order_revenue',
     title: 'Get Order Revenue',
-    description: 'Orders with totals, cost and profit for revenue figures, filtered by period, customer, customer group or item.',
+    description:
+      "Orders with totals, cost and profit for revenue figures, filtered by period, customer, customer group or item. The period is by order date, not invoice or delivery date. Each order's totals are in the order's own currency (currency, currency_rate), with total_base_currency in the account's base currency; sum_total_total, sum_total_cost and sum_total_profit are for all matching orders, in the base currency (base_currency). A paged list of orders: the sums cover every page.",
     path: '/revenue-orders',
     summary: 'Fetched order revenue.',
     filters: {

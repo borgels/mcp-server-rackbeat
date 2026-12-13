@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **Renamed tools** (the old names are gone): `receive_purchase_order` is now `create_goods_receipt`,
+  `list_location_stock` is now `list_stock_at_locations`, and `set_product_prices` is now
+  `set_prices_and_stock_limits`. Risk and business-function labels are unchanged.
+- `create_goods_receipt` takes `receive: true` to also mark the receipt received in the same call, so the goods go
+  into stock at once, as `ship_order` does for an order. Without it, stock changes only with `mark_receipt_received`.
+- `get_report` no longer offers `sales` (Rackbeat requires a `based_on` whose values its reference does not give, so
+  the report always failed) or `reordering` (read in a fixed form by `get_reorder_list` and
+  `get_reorder_suggestion`). Revenue, cost and profit are in `get_order_revenue`.
+- `update_order`, `update_offer`, `update_purchase_order` and `update_customer_invoice`: `lines` replaces all lines,
+  and when it is given the document is checked first, as for the line tools: refused when it is shipped, received,
+  invoiced, booked, sent, cancelled or archived, or Rackbeat does not say. A change of the header alone is sent as
+  before.
+- `update_supplier_invoice` and `update_purchase_order` no longer take `supplier_id`: the supplier of an existing
+  supplier invoice or purchase order (who is to be paid for it) is never changed. For another supplier, delete the
+  draft and make a new one.
+- `list_inventory_transactions` filters by item range, item group range, adjustment category, and booked and ledger
+  date.
+- `get_order_revenue` says that the period is by order date, that each order is in its own currency and the sums
+  for all matching orders in the base currency, and that it is paged.
 - A draft is deleted only when it has never been more than a draft: a reopened order, offer, customer invoice or
   purchase order that was booked, sent, approved or received before (`booked_at`, `booked_by`, `approved_by`,
   `received_at` and the like), or that a shipment, goods receipt or credit note was made from, is refused. When
@@ -26,7 +45,7 @@
 - Change or remove one line of an order, purchase order or customer invoice (`update_*_line`, `remove_*_line`),
   refused when the document is done (shipped, received, invoiced, booked, cancelled) or Rackbeat does not say.
 - `set_supplier_price` and `set_customer_group_price`.
-- `list_location_stock`: what is on one or more locations.
+- `list_stock_at_locations`: what is on one or more locations.
 - The package is not on npm: README and server.json no longer offer `npx`; install from the tarball on the GitHub
   release. `release.yml` attaches the tarball to a release for the tag and skips npm and the MCP Registry until the
   repository variable `NPM_PUBLISH` is `true`.

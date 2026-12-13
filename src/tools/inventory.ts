@@ -42,8 +42,8 @@ const inventoryFilters = {
 // create a supplier name theirs.
 export const INVENTORY_TOOLS: ToolDefinition[] = [
   defineTool({
-    name: 'rackbeat_list_location_stock',
-    title: 'List Stock on Locations (Rackbeat)',
+    name: 'rackbeat_list_stock_at_locations',
+    title: 'List Stock at Locations (Rackbeat)',
     description: 'What is on one or more locations (warehouse, shelf, bin): the items and their stock on each. For a count list or to see what a shelf holds.',
     inputShape: { locations: z.array(numberSchema).min(1).max(50).describe('Location numbers (see list_settings for locations).') },
     annotations: READ_TOOL_ANNOTATIONS,
@@ -54,7 +54,24 @@ export const INVENTORY_TOOLS: ToolDefinition[] = [
     handler: async (client: UpstreamClient, input: { locations: string[] }) =>
       nestedFailuresAsStatus(await client.get('/locations/get-stock-for-many', { locations: input.locations.join(',') })),
   }),
-  listTool({ name: 'list_inventory_transactions', title: 'List Inventory Transactions', description: 'Every stock movement (in and out, with unit price), newest first.', path: '/inventory/transactions', summary: 'Listed inventory transactions.' }),
+  listTool({
+    name: 'list_inventory_transactions',
+    title: 'List Inventory Transactions',
+    description: 'Stock movements (in and out, with unit price), newest first. Narrow by item or item group range, adjustment category, and booked or ledger date.',
+    path: '/inventory/transactions',
+    summary: 'Listed inventory transactions.',
+    filters: {
+      itemFrom: filters.number('item_from', 'Item number from (with itemTo for one item).'),
+      itemTo: filters.number('item_to', 'Item number to.'),
+      groupFrom: filters.number('item_group_from', 'Item group number from (with groupTo for one group).'),
+      groupTo: filters.number('item_group_to', 'Item group number to.'),
+      category: filters.number('regulation_type', 'Adjustment category number (see list_settings), for stock adjustments of that kind.'),
+      bookedDateFrom: filters.date('booked_date_from', 'Booked from'),
+      bookedDateTo: filters.date('booked_date_to', 'Booked to', true),
+      ledgerDateFrom: filters.date('ledger_date_from', 'Ledger date from'),
+      ledgerDateTo: filters.date('ledger_date_to', 'Ledger date to', true),
+    },
+  }),
   listTool({ name: 'list_stock_adjustments', title: 'List Stock Adjustments', description: 'Stock adjustments (regulations) with reason, item, location and quantity.', path: '/inventory-adjustments', summary: 'Listed stock adjustments.', filters: { ...inventoryFilters, category: filters.number('regulation_type', 'Adjustment category number.') } }),
   defineTool({
     name: 'rackbeat_create_stock_adjustments',

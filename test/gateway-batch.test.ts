@@ -18,7 +18,7 @@ describe('batch tools through the gateway', () => {
   });
 
   it('publishes the batch in the catalog, with the fields a host may log per row', () => {
-    const prices = rackbeatToolCatalog.find(entry => entry.name === 'set_product_prices');
+    const prices = rackbeatToolCatalog.find(entry => entry.name === 'set_prices_and_stock_limits');
     expect(prices?.batch).toEqual({
       itemsField: 'items',
       maxItems: 200,
@@ -35,7 +35,7 @@ describe('batch tools through the gateway', () => {
 
   it('refuses a bad row before anything is sent', async () => {
     const { gw, fetchImpl } = gateway({});
-    const result = await gw.callTool('set_product_prices', { items: [{ number: '1', sales_price: 1 }, { number: '2', sales_price: '1,5' }] });
+    const result = await gw.callTool('set_prices_and_stock_limits', { items: [{ number: '1', sales_price: 1 }, { number: '2', sales_price: '1,5' }] });
     expect(result.isError).toBe(true);
     expect(texts(result).join(' ')).toContain('items[1].sales_price');
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -43,7 +43,7 @@ describe('batch tools through the gateway', () => {
 
   it('refuses duplicate rows before anything is sent', async () => {
     const { gw, fetchImpl } = gateway({});
-    const result = await gw.callTool('set_product_prices', { items: [{ number: '1', sales_price: 1 }, { number: '1', sales_price: 2 }] });
+    const result = await gw.callTool('set_prices_and_stock_limits', { items: [{ number: '1', sales_price: 1 }, { number: '1', sales_price: 2 }] });
     expect(result.isError).toBe(true);
     expect(texts(result)[0]).toContain('Nothing was sent');
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -64,7 +64,7 @@ describe('batch tools through the gateway', () => {
       [`PUT ${BASE}/products/2`]: { status: 404, body: {} },
       [`PUT ${BASE}/products/3`]: { status: 500, body: {} },
     });
-    const result = await gw.callTool('set_product_prices', {
+    const result = await gw.callTool('set_prices_and_stock_limits', {
       items: [
         { number: '1', sales_price: 10 },
         { number: '2', sales_price: 20 },
