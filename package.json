@@ -1,6 +1,6 @@
 {
   "name": "mcp-server-rackbeat",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mcpName": "io.github.borgels/mcp-server-rackbeat",
   "description": "Unofficial MCP server for Rackbeat: stock, products, orders, purchasing, production and invoices.",
   "type": "module",
