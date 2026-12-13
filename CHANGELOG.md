@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+Tool names are fixed from this release on. Three tools are renamed, with no aliases: `receive_purchase_order` is
+now `create_goods_receipt`, `list_location_stock` is now `list_stock_at_locations`, and `set_product_prices` is now
+`set_prices_and_stock_limits`.
 
 - **Renamed tools** (the old names are gone): `receive_purchase_order` is now `create_goods_receipt`,
   `list_location_stock` is now `list_stock_at_locations`, and `set_product_prices` is now
