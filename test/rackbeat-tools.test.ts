@@ -698,6 +698,24 @@ describe('review fixes before 0.2.0', () => {
     expect(calls(fetchImpl).map(c => c.url.pathname)).toEqual(['/api/purchase-orders/7002/create-receipt']);
   });
 
+  it('keeps the created receipt in the answer when marking it received fails, and never says nothing was changed', async () => {
+    const { gw, fetchImpl } = gateway({
+      [`POST ${BASE}/purchase-orders/7003/create-receipt`]: { status: 201, body: { purchase_order_receipt: { number: 9003 } } },
+      [`POST ${BASE}/purchase-orders/receipts/9003/mark-received`]: { status: 422, body: { errors: { lines: ['The lines field is invalid.'] } } },
+      [`POST ${BASE}/purchase-orders/7004/create-receipt`]: { status: 201, body: { purchase_order_receipt: { number: 9004 } } },
+      [`POST ${BASE}/purchase-orders/receipts/9004/mark-received`]: { status: 503, body: {} },
+    });
+    const refused = texts(await gw.callTool('create_goods_receipt', { number: 7003, receive: true })).join(' ');
+    expect(refused).toContain('9003');
+    expect(refused).toContain('"received":"failed"');
+    expect(refused).toContain('Do not create another receipt');
+    expect(refused).not.toContain('Nothing was changed');
+    const unclear = texts(await gw.callTool('create_goods_receipt', { number: 7004, receive: true })).join(' ');
+    expect(unclear).toContain('"received":"unknown"');
+    expect(unclear).toContain('get_purchase_receipt');
+    expect(calls(fetchImpl).filter(c => c.url.pathname.endsWith('/create-receipt'))).toHaveLength(2);
+  });
+
   const line = { item_id: '1', quantity: 2 };
 
   it('replaces the lines of an open document after checking it, and never of one that is done or unclear', async () => {

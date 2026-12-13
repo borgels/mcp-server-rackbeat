@@ -11,7 +11,9 @@ import type { UpstreamClient } from '../rackbeat/client.js';
 import { checkSupplierInvoice, invoiceCheckShape } from '../rackbeat/invoice-check.js';
 import { getIncoming, getReorderSuggestion, incomingShape, reorderSuggestionShape } from '../rackbeat/planning.js';
 import { fillPath, unwrap } from '../rackbeat/resources.js';
-import { nestedFailuresAsStatus } from '../errors.js';
+import { formatUnknownError, nestedFailuresAsStatus } from '../errors.js';
+import { errorStatus } from '../batch.js';
+import { redactInScope } from '../rackbeat/policy.js';
 import { defineTool } from './define.js';
 
 function partial<T extends z.ZodRawShape>(shape: T): { [K in keyof T]: z.ZodOptional<T[K]> } {
@@ -94,10 +96,25 @@ async function createGoodsReceipt(client: UpstreamClient, input: { number: strin
       note: 'The goods receipt was created, but Rackbeat did not give its number, so it was not marked received and stock has not changed. Find it with list_purchase_receipts and mark it with mark_receipt_received.',
     };
   }
-  const received = nestedFailuresAsStatus(
-    (await client.post(fillPath('/purchase-orders/receipts/{number}/mark-received', { number: String(receiptNumber) }), {})) ?? { ok: true },
-  );
-  return { receipt: created, received };
+  try {
+    const received = nestedFailuresAsStatus(
+      (await client.post(fillPath('/purchase-orders/receipts/{number}/mark-received', { number: String(receiptNumber) }), {})) ?? { ok: true },
+    );
+    return { receipt: created, received };
+  } catch (error) {
+    // The receipt exists now: say so, with its number, rather than "nothing was changed".
+    const status = errorStatus(error);
+    const refused = status !== undefined && status >= 400 && status < 500 && status !== 408;
+    return {
+      receipt: created,
+      received: refused ? 'failed' : 'unknown',
+      // Our error text ends with "Nothing was changed" for a refused write; here the receipt was made before it.
+      reason: redactInScope(formatUnknownError(error)).replace(/\s*Nothing was changed\./g, ''),
+      note: refused
+        ? `Goods receipt ${String(receiptNumber)} was created, but Rackbeat refused to mark it received, so stock has not changed. Do not create another receipt: fix what Rackbeat refused and mark this one with mark_receipt_received.`
+        : `Goods receipt ${String(receiptNumber)} was created, but it is not known whether it was marked received. Do not create another receipt: check it with get_purchase_receipt, and mark it with mark_receipt_received only if it is not received.`,
+    };
+  }
 }
 
 export const PURCHASING_TOOLS: ToolDefinition[] = [
